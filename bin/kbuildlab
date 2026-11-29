@@ -7,6 +7,10 @@ set -uo pipefail
 
 _self="$(readlink -f "${BASH_SOURCE[0]}")"
 KBL_REPO="$(cd -P "$(dirname "$_self")/.." && pwd)"
+# Fast path for Tab completion: avoid sourcing every library on each keypress.
+if [[ "${1:-}" == __complete ]]; then
+    exec python3 "${KBL_REPO}/lib/cli.py" complete "${@:2}"
+fi
 # shellcheck source=/dev/null
 source "${KBL_REPO}/lib/common.sh"
 # shellcheck source=/dev/null
@@ -41,106 +45,107 @@ source "${KBL_REPO}/lib/drivers.sh"
 
 usage() {
     cat <<USAGE
-kbuildlab -- register, build, boot and debug Linux kernel trees
+${KBL_B}kbuildlab${KBL_0} -- register, build, boot and debug Linux kernel trees
 
-Trees (any directory, any time):
-  kbuildlab trees [-q|--json|--narrow]      every registered tree: kernel, commit,
+${KBL_Y}Trees (any directory, any time):${KBL_0}
+  ${KBL_C}kbuildlab trees${KBL_0} [-q|--json|--narrow]      every registered tree: kernel, commit,
                                             build state, running guests, source;
                                             --narrow prints one block per tree
-  kbuildlab inspect TREE [--json|--format K]  everything known about one tree
-  kbuildlab add DIR [--arch A]              register a kernel source you already have
-  kbuildlab init DIR --arch ARCH [--version V]
+  ${KBL_C}kbuildlab inspect${KBL_0} TREE [--json|--format K]  everything known about one tree
+  ${KBL_C}kbuildlab add${KBL_0} DIR [--arch A]              register a kernel source you already have
+  ${KBL_C}kbuildlab init${KBL_0} DIR --arch ARCH [--version V]
                                             register a new tree whose source sync
                                             clones into DIR (default $KBL_DEFAULT_VERSION)
-  kbuildlab init --restore [ID...]          recreate the recorded workspace and trees
-  kbuildlab init --workspace DIR            record the workspace (rootfs, firmware,
+  ${KBL_C}kbuildlab init${KBL_0} --restore [ID...]          recreate the recorded workspace and trees
+  ${KBL_C}kbuildlab init${KBL_0} --workspace DIR            record the workspace (rootfs, firmware,
                                             and the lab/ record's @KBL_WORKSPACE@)
-  kbuildlab get TREE [KEY...]               read its tree.conf (all of it, or keys)
-  kbuildlab set TREE KEY=VALUE...           write keys into its tree.conf
-  kbuildlab unset TREE KEY...               remove keys from its tree.conf
-  kbuildlab edit TREE                       open its tree.conf in \$VISUAL / \$EDITOR
-  kbuildlab mv ID DIR [--no-move]           move its source (or only repoint SRC)
-  kbuildlab rm ID [--purge] [--yes]         unregister; --purge also deletes the
+  ${KBL_C}kbuildlab get${KBL_0} TREE [KEY...]               read its tree.conf (all of it, or keys)
+  ${KBL_C}kbuildlab set${KBL_0} TREE KEY=VALUE...           write keys into its tree.conf
+  ${KBL_C}kbuildlab unset${KBL_0} TREE KEY...               remove keys from its tree.conf
+  ${KBL_C}kbuildlab edit${KBL_0} TREE                       open its tree.conf in \$VISUAL / \$EDITOR
+  ${KBL_C}kbuildlab mv${KBL_0} ID DIR [--no-move]           move its source (or only repoint SRC)
+  ${KBL_C}kbuildlab rm${KBL_0} ID [--purge] [--yes]         unregister; --purge also deletes the
                                             source, its data and its indexes
-  kbuildlab prune [--yes]                   drop trees whose source is gone and data
+  ${KBL_C}kbuildlab prune${KBL_0} [--yes]                   drop trees whose source is gone and data
                                             no tree owns
 
-Build:
-  kbuildlab update [TREE...|--all] [--no-tags] [--no-clangd] [--no-warm] [--fresh]
+${KBL_Y}Build:${KBL_0}
+  ${KBL_C}kbuildlab update${KBL_0} [TREE...|--all] [--no-tags] [--no-clangd] [--no-warm] [--fresh]
                                             one pass: check, sync, keep .config
                                             (olddefconfig + report), incremental
                                             build, modules, a boot on each scanned
                                             machine, ctags/cscope/gtags, clangd --
                                             then a summary
-  kbuildlab sync   [TREE]                   fetch, and fast-forward to the newest
+  ${KBL_C}kbuildlab sync${KBL_0}   [TREE]                   fetch, and fast-forward to the newest
                                             patch level of the tracked version
-  kbuildlab config [TREE] [--preset]        apply the debuggability preset; its soft
+  ${KBL_C}kbuildlab config${KBL_0} [TREE] [--preset]        apply the debuggability preset; its soft
                                             half adds simulated and emulated devices
                                             and their tracing without moving an
                                             existing answer
-  kbuildlab build  [TREE] [--ext-only|--fresh] [-- MAKE ARGS]
+  ${KBL_C}kbuildlab build${KBL_0}  [TREE] [--ext-only|--fresh] [-- MAKE ARGS]
                                             build in the container, then the tree's
                                             EXT_MODULES; --ext-only builds just those,
                                             --fresh wipes the build first
-  kbuildlab drivers [show|scan|check|guest|all] [TREE...|--all]
+  ${KBL_C}kbuildlab drivers${KBL_0} [show|scan|check|guest|all] [TREE...|--all]
                                             the device drivers it builds: those its
                                             guests bind (guest, the default) or every
                                             one (all); scan boots each machine to
                                             measure them, check boots them again
-  kbuildlab drivers why SYMBOL [TREE]       why one driver is built or not
-  kbuildlab tags   [TREE] [--no-clangd]     refresh ctags, cscope, gtags and the
+  ${KBL_C}kbuildlab drivers${KBL_0} why SYMBOL [TREE]       why one driver is built or not
+  ${KBL_C}kbuildlab tags${KBL_0}   [TREE] [--no-clangd]     refresh ctags, cscope, gtags and the
                           [--clangd-only]     clangd index (KBL_CLANGD=0,
                           [--no-warm]         KBL_CLANGD_WARM=0 turn clangd off;
                           [--fresh]           --fresh rebuilds every index from scratch)
-  kbuildlab image  [legacy]                 build the container image
+  ${KBL_C}kbuildlab image${KBL_0}  [legacy]                 build the container image
 
-Firmware and device tree:
-  kbuildlab firmware [TREE]                 the firmware each tree boots through:
+${KBL_Y}Firmware and device tree:${KBL_0}
+  ${KBL_C}kbuildlab firmware${KBL_0} [TREE]                 the firmware each tree boots through:
                                             kbuildlab's global one, or its own
-  kbuildlab firmware update|build|check [TREE...|--all]
+  ${KBL_C}kbuildlab firmware${KBL_0} update|build|check [TREE...|--all]
                                             fetch what it follows, then build; build
                                             as checked out (--fresh wipes first);
                                             check that all of it is as it should be
-  kbuildlab firmware own|global [TREE]      register the tree's own firmware.conf, or
+  ${KBL_C}kbuildlab firmware${KBL_0} own|global [TREE]      register the tree's own firmware.conf, or
                                             boot the global firmware again
-  kbuildlab dt [TREE] [--source|--json] [--stage S]
+  ${KBL_C}kbuildlab dt${KBL_0} [TREE] [--source|--json] [--stage S]
                                             the device tree it boots on: where each
                                             stage is kept and what it describes
-  kbuildlab dt edit|apply [TREE] [FILE]     edit the tree's own source, or take FILE
+  ${KBL_C}kbuildlab dt${KBL_0} edit|apply [TREE] [FILE]     edit the tree's own source, or take FILE
                                             (.dts, .dtb, an overlay); build it and
                                             attach it to the tree's boots
-  kbuildlab dt rebase [TREE] [FILE]         write it again onto the machine it asks
+  ${KBL_C}kbuildlab dt${KBL_0} rebase [TREE] [FILE]         write it again onto the machine it asks
                                             for, keeping what is the tree's own
-  kbuildlab dt detach|reset|diff|probe|check [TREE]
+  ${KBL_C}kbuildlab dt${KBL_0} detach|reset|diff|probe|check [TREE]
                                             boot without it; delete it; compare two
                                             stages; ask the machine again; verify
 
-Run and debug:
-  kbuildlab run    [TREE] [QEMU ARGS]       boot it, frozen for a debugger; Ctrl-C
+${KBL_Y}Run and debug:${KBL_0}
+  ${KBL_C}kbuildlab run${KBL_0}    [TREE] [QEMU ARGS]       boot it, frozen for a debugger; Ctrl-C
                                             goes to the guest, Ctrl-A X quits qemu
                                             (--run, --no-initrd, --append, --emulate,
                                              --mem, --smp, --kaslr, --boot, --dtb)
-  kbuildlab attach [TREE] [--port N]        attach gdb to a running guest, stopped
+  ${KBL_C}kbuildlab attach${KBL_0} [TREE] [--port N]        attach gdb to a running guest, stopped
                                             at head.S _text (--no-bootbreak, --list,
                                             --first, --json for the session spec;
                                             --stop firmware|relocated debugs U-Boot)
-  kbuildlab drgn   [TREE] [--qmp-port N]    attach drgn over QMP
-  kbuildlab resume [TREE] [--port N]        resume a guest a dead debugger left paused
+  ${KBL_C}kbuildlab drgn${KBL_0}   [TREE] [--qmp-port N]    attach drgn over QMP
+  ${KBL_C}kbuildlab resume${KBL_0} [TREE] [--port N]        resume a guest a dead debugger left paused
 
-Host:
-  kbuildlab doctor                          what is installed, and what is missing
-  kbuildlab containers [status|clean]       what the container runtime holds
-  kbuildlab help COMMAND                    one command's options (COMMAND --help
-                                            says the same)
+${KBL_Y}Host:${KBL_0}
+  ${KBL_C}kbuildlab doctor${KBL_0}                          what is installed, and what is missing
+  ${KBL_C}kbuildlab containers${KBL_0} [status|clean]       what the container runtime holds
+  ${KBL_C}kbuildlab completion${KBL_0} bash|zsh|fish        print shell completion script
+  ${KBL_C}kbuildlab help${KBL_0} COMMAND                    one command's options (COMMAND --help
+                                            says the same; --version prints version)
 
-ARCH is one of: arm64, riscv64, x86_64.
+${KBL_D}ARCH is one of: arm64, riscv64, x86_64.
 Every tree is known by its ID: 16 hex digits drawn when it is registered, shown
 as the first 12 (more only if two trees share those).  TREE is an ID or a
 unique prefix of 4 or more digits, or a path inside a registered source (or the
 directory holding one); omitted, it is the tree the current directory belongs
 to, else the only one registered.  rm and mv take an ID only.
-Tab completes commands, options, trees and live guests' ports once install.sh
-has put the bash and zsh completions in place.
+Tab completes commands, options, trees, keys and live guests' ports in bash, zsh
+and fish once install.sh has put the completions in place.${KBL_0}
 USAGE
 }
 
@@ -172,6 +177,22 @@ cmd_help() {
         run | attach | drgn | resume) "cmd_$1" --help ;;
         *) _kbl_cli help "$1" ;;
     esac
+}
+
+cmd_completion() {
+    [[ $# -eq 1 ]] || die "completion: pass one shell name: bash, zsh or fish"
+    case "$1" in
+        bash) cat "${KBL_REPO}/completions/kbuildlab.bash" ;;
+        zsh) cat "${KBL_REPO}/completions/_kbuildlab" ;;
+        fish) cat "${KBL_REPO}/completions/kbuildlab.fish" ;;
+        *) die "completion: unknown shell '$1' (expected bash, zsh or fish)" ;;
+    esac
+}
+
+_kbl_version() {
+    local rev=""
+    rev="$(git -C "$KBL_REPO" describe --tags --always --dirty 2>/dev/null || true)"
+    printf 'kbuildlab %s\n' "${rev:-unknown}"
 }
 
 # A writing command leaves nothing behind, however it ends: its processes, the
@@ -233,7 +254,7 @@ _kbl_lock() {
     cmd="${1:-help}"
     shift || true
     case "$cmd" in
-        run | attach | drgn | resume | help | -h | --help | __complete) ;;
+        run | attach | drgn | resume | help | -h | --help | -V | --version | __complete) ;;
         *) if _kbl_wants_help "$@"; then
             _kbl_cli help "$cmd"
             exit
@@ -283,11 +304,15 @@ _kbl_lock() {
         drivers) cmd_drivers "$@" ;;
         containers) cmd_containers "$@" ;;
         doctor) cmd_doctor ;;
+        completion) cmd_completion "$@" ;;
+        -V | --version) _kbl_version ;;
         help | -h | --help) cmd_help "$@" ;;
         __complete) _kbl_cli complete "$@" ;;
         *)
-            echo "kbuildlab: unknown command '$cmd'" >&2
-            usage >&2
+            printf '%skbuildlab:%s unknown command '\''%s'\''\n' "$KBL_ER" "$KBL_E0" "$cmd" >&2
+            hint="$(_kbl_cli suggest "$cmd" 2>/dev/null || true)"
+            [[ -n "$hint" ]] && printf '  Did you mean: %s?\n' "$hint" >&2
+            printf "  Run 'kbuildlab help' to see all commands.\n" >&2
             exit 2
             ;;
     esac

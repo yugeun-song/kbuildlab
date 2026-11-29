@@ -14,8 +14,10 @@ Completion lines are TAG<TAB>VALUE<TAB>DESCRIPTION, or a directive: @dirs and
 @files (complete paths), @nospace (the value continues, as KEY=), @message<TAB>TEXT
 (what is expected where nothing can be listed)."""
 
+import difflib
 import os
 import re
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,15 +25,99 @@ import treeinfo  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARCHES = ("arm64", "riscv64", "x86_64")
+ARCH_DESC = {
+    "arm64": "64-bit ARM (aarch64)",
+    "riscv64": "64-bit RISC-V",
+    "x86_64": "64-bit x86 (amd64)",
+}
 TREE_NOTE = (
     "TREE is a tree's ID or a unique prefix of 4 or more of its hex digits, or a path "
     "inside its source; omitted, the current tree."
 )
 ID_NOTE = "TREE is a tree's ID or a unique prefix of it; a path is not accepted here."
 FW_ACTIONS = ("show", "update", "build", "check", "own", "global")
+FW_ACTION_DESC = {
+    "show": "show which firmware each tree boots through",
+    "update": "fetch firmware source and build it",
+    "build": "build firmware as checked out",
+    "check": "verify the firmware image matches source and settings",
+    "own": "give a tree its own firmware.conf",
+    "global": "switch a tree back to the global firmware",
+}
 DT_ACTIONS = ("show", "edit", "apply", "rebase", "detach", "reset", "diff", "probe", "check")
+DT_ACTION_DESC = {
+    "show": "show device tree stages and where each is kept",
+    "edit": "edit the tree's own device tree source in $EDITOR",
+    "apply": "build and attach a .dts, .dtb or overlay",
+    "rebase": "rewrite the custom device tree onto the current machine DTB",
+    "detach": "boot without the custom device tree (keep its source)",
+    "reset": "delete the tree's custom device tree",
+    "diff": "compare two device tree stages or blobs",
+    "probe": "ask QEMU and firmware for the current machine device tree",
+    "check": "verify the booted kernel against its device tree",
+}
 DT_STAGES = ("machine", "firmware", "base", "custom", "booted")
+DT_STAGE_DESC = {
+    "machine": "device tree emitted by QEMU alone",
+    "firmware": "device tree after firmware fixups",
+    "base": "machine or firmware baseline the custom tree derives from",
+    "custom": "tree's own compiled device tree",
+    "booted": "device tree observed inside a running guest",
+}
 DRV_ACTIONS = ("show", "why", "scan", "check", "guest", "all")
+DRV_ACTION_DESC = {
+    "show": "show driver mode and scanned guest bindings",
+    "why": "explain why one Kconfig driver symbol is built or omitted",
+    "scan": "boot each machine with all drivers to record bindings",
+    "check": "boot each machine and verify scanned devices still bind",
+    "guest": "trim .config to drivers bound by scanned guests",
+    "all": "build every driver allowed by .config without trimming",
+}
+CHOICE_DESC = {
+    "stable": "Linux stable tree (git.kernel.org stable/linux.git)",
+    "mainline": "Linux mainline tree (Linus Torvalds torvalds/linux.git)",
+    "direct": "boot kernel directly with QEMU -kernel",
+    "uboot": "boot kernel through U-Boot firmware",
+    "uefi": "boot kernel through UEFI (EDK2/OVMF) firmware",
+    "initramfs": "boot root filesystem from initramfs cpio",
+    "disk": "boot root filesystem from GPT virtual disk",
+    "firmware": "stop gdb at U-Boot entry before relocation",
+    "relocated": "stop gdb in U-Boot after relocation",
+    "status": "report containers and images owned by kbuildlab",
+    "clean": "remove stopped kbuildlab containers",
+    "legacy": "build the legacy toolchain container image",
+    "bash": "print bash completion script",
+    "zsh": "print zsh completion script",
+    "fish": "print fish completion script",
+}
+KEY_DESC = {
+    "ARCH": "target architecture (arm64, riscv64, x86_64)",
+    "SRC": "absolute path to kernel source checkout",
+    "VERSION": "git tag or branch followed by sync",
+    "UPSTREAM": "upstream repository (stable or mainline)",
+    "BOOT": "boot method (direct, uboot, uefi)",
+    "ROOT": "root filesystem mode (initramfs or disk)",
+    "STORAGE": "root disk bus preset (virtio, nvme, scsi, ahci)",
+    "DRIVERS": "driver build mode (guest or all)",
+    "GCC": "GCC major version inside the container image",
+    "IMAGE": "container image name override",
+    "KCFLAGS": "extra C compiler flags passed to kbuild",
+    "HOSTCC_FLAGS": "extra flags appended to HOSTCC",
+    "EXT_MODULES": "space-separated out-of-tree module directories",
+    "MACHINE": "QEMU machine type",
+    "BOARD": "SoC board model from boards/",
+    "CONSOLE": "kernel console device (e.g. ttyS0, ttyAMA0)",
+    "MEM": "guest memory size (e.g. 1G, 2G)",
+    "SMP": "guest vCPU count",
+    "KASLR": "enable or disable KASLR (0 or 1)",
+    "KVM": "use KVM on x86_64 (0 or 1)",
+    "IOMMU": "enable emulated IOMMU (0 or 1)",
+    "GDB_PORT": "default TCP port for QEMU gdbstub",
+    "QMP_PORT": "default TCP port for QEMU QMP monitor",
+    "DT_DIR": "directory storing the tree's custom device tree source",
+    "ROOTFS_IMAGE": "path to guest rootfs image",
+    "PERSIST_IMAGE": "path to writable persistent guest disk",
+}
 
 
 class Opt:
@@ -533,9 +619,33 @@ COMMANDS = [
             "kbuildlab's images and leaves running ones alone."
         ],
     ),
+    Cmd(
+        "completion",
+        "print shell completion script for bash, zsh or fish",
+        "SHELL",
+        args=["choice:bash,zsh,fish"],
+        notes=[
+            "Source or redirect the output into your shell's completion directory, "
+            "or run install.sh to install bash, zsh and fish completions automatically."
+        ],
+    ),
     Cmd("help", "this list, or one command's options", "[COMMAND]", args=["cmd"]),
 ]
 BY_NAME = {n: c for c in COMMANDS for n in [c.name] + c.aliases}
+
+
+def _use_color(stream=None):
+    stream = sys.stdout if stream is None else stream
+    return stream.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM", "dumb") != "dumb"
+
+
+def _term_width():
+    cols = shutil.get_terminal_size((80, 24)).columns
+    return max(60, min(cols, 100))
+
+
+def _suggest(word):
+    return difflib.get_close_matches(word, sorted(BY_NAME.keys()), n=3, cutoff=0.5)
 
 
 def _wrap(text, width, indent):
@@ -551,29 +661,40 @@ def _wrap(text, width, indent):
     return lines or [""]
 
 
-def render_help(cmd):
-    out = ["kbuildlab %s%s" % (cmd.name, (" " + cmd.usage) if cmd.usage else "")]
-    out.extend("  " + b for b in _wrap(cmd.summary, 80, 2))
+def render_help(cmd, color=None):
+    use_color = _use_color() if color is None else color
+    b = "\x1b[1m" if use_color else ""
+    y = "\x1b[1;33m" if use_color else ""
+    c = "\x1b[36m" if use_color else ""
+    d = "\x1b[2m" if use_color else ""
+    r = "\x1b[0m" if use_color else ""
+    w = _term_width() if use_color else 80
+
+    usage_tail = (" " + d + cmd.usage + r) if cmd.usage else ""
+    out = ["%sUsage:%s %skbuildlab %s%s%s" % (y, r, b, cmd.name, r, usage_tail)]
+    out.extend("  " + line for line in _wrap(cmd.summary, w, 2))
     if cmd.aliases:
-        out.append("  (also: %s)" % ", ".join("kbuildlab " + a for a in cmd.aliases))
+        out.append("  %s(also: %s)%s" % (d, ", ".join("kbuildlab " + a for a in cmd.aliases), r))
     rows = [(o.spec(), (("%s only: " % o.when) if o.when else "") + o.desc) for o in cmd.opts]
     if cmd.rest:
         rows.append(("-- " + cmd.rest, "passed straight to " + cmd.rest.split()[0].lower()))
     if rows:
         out.append("")
+        out.append("%sOptions:%s" % (y, r))
         col = min(max(len(spec) for spec, _ in rows) + 2, 26)
         for spec, desc in rows:
-            body = _wrap(desc, 80, 2 + col)
+            body = _wrap(desc, w, 2 + col)
             if len(spec) + 2 > col:
-                out.append("  " + spec)
-                out.extend("  " + " " * col + b for b in body)
+                out.append("  %s%s%s" % (c, spec, r))
+                out.extend("  " + " " * col + line for line in body)
             else:
-                out.append("  " + spec.ljust(col) + body[0])
-                out.extend("  " + " " * col + b for b in body[1:])
+                out.append("  %s%s%s%s%s" % (c, spec, r, " " * (col - len(spec)), body[0]))
+                out.extend("  " + " " * col + line for line in body[1:])
     if cmd.notes:
         out.append("")
+        out.append("%sNotes:%s" % (y, r))
         for n in cmd.notes:
-            out.extend("  " + b for b in _wrap(n, 80, 2))
+            out.extend("  " + line for line in _wrap(n, w, 2))
     return "\n".join(out)
 
 
@@ -583,9 +704,23 @@ def cmd_help(args):
         return 2
     c = BY_NAME.get(args[0])
     if c is None:
-        print("kbuildlab: no command '%s' (kbuildlab help lists them)" % args[0], file=sys.stderr)
+        print("kbuildlab: no command '%s'" % args[0], file=sys.stderr)
+        hints = _suggest(args[0])
+        if hints:
+            print("  Did you mean: %s?" % ", ".join(hints), file=sys.stderr)
+        print("  Run 'kbuildlab help' to see all commands.", file=sys.stderr)
         return 1
     print(render_help(c))
+    return 0
+
+
+def cmd_suggest(args):
+    if not args:
+        return 1
+    hints = _suggest(args[0])
+    if not hints:
+        return 1
+    print(", ".join(hints))
     return 0
 
 
@@ -637,7 +772,7 @@ def _values(kind, pos, cur):
     """Candidates for one argument of the given kind."""
     if kind.startswith("choice:"):
         for v in kind.split(":", 1)[1].split(","):
-            _emit("value", v)
+            _emit("value", v, CHOICE_DESC.get(v, ""))
     elif kind in ("tree", "treeid"):
         live = {os.path.realpath(t): len(g) for t, g in treeinfo.guests().items()}
         every = treeinfo.ids()
@@ -663,7 +798,7 @@ def _values(kind, pos, cur):
         print("@files")
     elif kind == "arch":
         for a in ARCHES:
-            _emit("value", a)
+            _emit("value", a, ARCH_DESC.get(a, ""))
     elif kind == "board":
         d = os.path.join(REPO, "boards")
         for f in sorted(os.listdir(d)) if os.path.isdir(d) else ():
@@ -700,7 +835,10 @@ def _values(kind, pos, cur):
         have = _conf_keys(tdir)
         keys = sorted(set(have) | (_code_keys() if kind == "kv" else set()))
         for k in keys:
-            _emit("key", k + ("=" if kind == "kv" else ""), "set" if k in have else "")
+            desc = KEY_DESC.get(k, "")
+            if k in have:
+                desc = ("set: " + desc) if desc else "set"
+            _emit("key", k + ("=" if kind == "kv" else ""), desc)
         if kind == "kv":
             print("@nospace")
     elif kind == "fkey":
@@ -708,7 +846,7 @@ def _values(kind, pos, cur):
         tid = os.path.basename(tdir) if tdir else (treeinfo.ids() or [None])[0]
         keys = set(treeinfo.info(tid, {}).keys()) - {"problems", "guests"} if tid else set()
         for k in sorted(keys | set(_conf_keys(tdir))):
-            _emit("key", k)
+            _emit("key", k, KEY_DESC.get(k, ""))
     elif kind in ("port", "qmpport"):
         rows = _live()
         for tree, g in rows:
@@ -723,17 +861,18 @@ def _values(kind, pos, cur):
             return
         if not pos:
             for a in DRV_ACTIONS:
-                _emit("value", a)
+                _emit("value", a, DRV_ACTION_DESC.get(a, ""))
         _values("tree", pos, cur)
     elif kind in ("fwarg", "dtarg"):
         actions = FW_ACTIONS if kind == "fwarg" else DT_ACTIONS
+        descs = FW_ACTION_DESC if kind == "fwarg" else DT_ACTION_DESC
         act = pos[0] if pos and pos[0] in actions else None
         if not pos:
             for a in actions:
-                _emit("value", a)
+                _emit("value", a, descs.get(a, ""))
         if kind == "dtarg" and act == "diff":
             for st in DT_STAGES:
-                _emit("value", st)
+                _emit("value", st, DT_STAGE_DESC.get(st, ""))
         if kind == "dtarg" and act == "apply" and len(pos) >= 2:
             print("@files")
             return
@@ -821,6 +960,8 @@ def main(argv):
         return 0
     if argv[0] == "help":
         return cmd_help(argv[1:])
+    if argv[0] == "suggest":
+        return cmd_suggest(argv[1:])
     if argv[0] == "complete":
         try:
             return cmd_complete(argv[1:])

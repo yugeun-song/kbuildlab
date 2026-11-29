@@ -93,16 +93,19 @@ case "$WHERE" in
         BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
         SHARE="${XDG_DATA_HOME:-$HOME/.local/share}"
         BASHC="${BASH_COMPLETION_USER_DIR:-$SHARE/bash-completion}/completions"
+        FISHC="${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions"
         ;;
     system)
         BIN=/usr/local/bin
         SHARE=/usr/local/share
         BASHC="$SHARE/bash-completion/completions"
+        FISHC="$SHARE/fish/vendor_completions.d"
         ;;
     prefix)
         BIN="${PREFIX%/}/bin"
         SHARE="${PREFIX%/}/share"
         BASHC="$SHARE/bash-completion/completions"
+        FISHC="$SHARE/fish/vendor_completions.d"
         ;;
 esac
 ZSHC="$SHARE/zsh/site-functions"
@@ -141,7 +144,11 @@ plan_all() {
     for n in "$NAME" "${ALIASES[@]+"${ALIASES[@]}"}"; do
         PLAN+=(L "$TARGET" "$BIN/$n")
         if [[ "$n" == "$NAME" ]]; then
-            PLAN+=(L "$REPO/completions/kbuildlab.bash" "$BASHC/$n" L "$REPO/completions/_kbuildlab" "$ZSHC/_$n")
+            PLAN+=(
+                L "$REPO/completions/kbuildlab.bash" "$BASHC/$n"
+                L "$REPO/completions/_kbuildlab" "$ZSHC/_$n"
+                L "$REPO/completions/kbuildlab.fish" "$FISHC/$n.fish"
+            )
         else
             [[ -n "$STAGE" ]] || {
                 STAGE="$(mktemp -d)"
@@ -149,7 +156,8 @@ plan_all() {
             }
             printf '%s\n. "${BASH_SOURCE[0]%%/*}/%s" && complete -F _kbuildlab %s\n' "$CMARK" "$NAME" "$n" >"$STAGE/$n.bash"
             printf '#compdef %s\n%s\n_kbuildlab "$@"\n' "$n" "$CMARK" >"$STAGE/_$n"
-            PLAN+=(F "$STAGE/$n.bash" "$BASHC/$n" F "$STAGE/_$n" "$ZSHC/_$n")
+            printf '%s\nsource (status dirname)/%s.fish\ncomplete -c %s -f -a '\''(__kbuildlab_complete)'\''\n' "$CMARK" "$NAME" "$n" >"$STAGE/$n.fish"
+            PLAN+=(F "$STAGE/$n.bash" "$BASHC/$n" F "$STAGE/_$n" "$ZSHC/_$n" F "$STAGE/$n.fish" "$FISHC/$n.fish")
         fi
     done
 }

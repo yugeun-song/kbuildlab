@@ -26,6 +26,7 @@ _kbuildlab() {
     done < <("${words[0]}" __complete "${words[@]:1:cword-1}" "$cur" 2>/dev/null)
     local IFS=$'\n'
     COMPREPLY=($(compgen -W "${cands[*]}" -- "$cur"))
+    compopt -o nosort 2>/dev/null
     if ((dirs || files)); then
         local -a paths=()
         if ((dirs)); then paths=($(compgen -d -- "$cur")); else paths=($(compgen -f -- "$cur")); fi

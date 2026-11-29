@@ -45,4 +45,8 @@ _kbuildlab() {
     return ret
 }
 
-_kbuildlab "$@"
+if [[ "${zsh_eval_context[-1]:-}" == loadautofunc ]]; then
+    _kbuildlab "$@"
+elif (( $+functions[compdef] )); then
+    compdef _kbuildlab kbuildlab
+fi

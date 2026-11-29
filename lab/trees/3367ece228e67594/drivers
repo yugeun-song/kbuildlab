@@ -1,4 +1,4 @@
-# kbuildlab drivers scan of v7.4-rc3-230-g4405c18c95d2 (4405c18c95d2)
+# kbuildlab drivers scan of v7.4-rc4-1054-g4f069ab1ec24 (4f069ab1ec24)
 profile	machine	--emulate --iommu
 driver	machine	faux	faux_driver	2	-	drivers/base/faux.o
 driver	machine	hid	hid-generic	2	HID_GENERIC	drivers/hid/hid-generic.o
@@ -77,7 +77,7 @@ bound	machine	faux	snd-soc-dummy	faux_driver	-	-
 bound	machine	hid	0003:0627:0001.0001	hid-generic	-	-
 bound	machine	hid	0003:0627:0001.0002	hid-generic	-	-
 bound	machine	mmc	mmc0:0001	mmcblk	-	-
-bound	machine	mmc	mmc1:da53	mmcblk	-	-
+bound	machine	mmc	mmc1:66f6	mmcblk	-	-
 bound	machine	pci	0000:00:01.0	iommu_pci	-	-
 bound	machine	pci	0000:00:02.0	virtio-pci	-	-
 bound	machine	pci	0000:00:03.0	pcieport	-	-
