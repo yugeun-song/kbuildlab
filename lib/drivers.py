@@ -1085,9 +1085,15 @@ def cmd_needs(a):
     return 1 if unmapped else 0
 
 
+# Devices on the kernel's faux bus (drivers/base/faux.c) are software-only
+# placeholders that always bind to the built-in faux_driver. They disappear
+# whenever the subsystem that registers them (e.g. SND_SOC for snd-soc-dummy)
+# is trimmed because no real hardware uses it, which is not a missing driver.
 def bound_table(rows):
     devices, counts = {}, {}
     for _, profile, bus, dev, driver in rows:
+        if bus == "faux":
+            continue
         devices[(profile, bus, dev)] = driver
         counts[(profile, bus, driver)] = counts.get((profile, bus, driver), 0) + 1
     return devices, counts
