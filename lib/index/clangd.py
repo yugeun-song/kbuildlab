@@ -19,7 +19,9 @@ or replaced does not need this file edited:
 
   1. No compilation database.  Without one clangd guesses the include paths and
      every <linux/...> resolves to nothing.  `gen` builds compile_commands.json
-     out of the .cmd files kbuild already wrote, so no rebuild is needed.
+     out of the .cmd files kbuild already wrote, so no rebuild is needed, and
+     adds the drivers the trim turned off from a dry run of the full answers
+     (--reference), so the index holds what it held before the trim.
      Assembly entries go to a database of their own: clangd cannot parse them,
      and leaving them in makes every nearby header inherit -D__ASSEMBLY__.
 
@@ -100,7 +102,7 @@ for files clangd publishes nothing about at all.
 Usage (kbuildlab supplies the paths and --build-shell; --peer lets a tree too
 old to ship scripts/clang-tools/gen_compile_commands.py borrow one from a newer
 tree):
-    clangd.py --tree DIR [--peer DIR ...] --build-shell CMD gen [-f] [--no-build-image]
+    clangd.py --tree DIR [--peer DIR ...] [--reference FILE] --build-shell CMD gen [-f] [--no-build-image]
     clangd.py --tree DIR check [--all] [-n N] [-j N] [--journal PREFIX]
     clangd.py --tree DIR regions [--all] [-n N] [-S N] [FILE ...]
     clangd.py --tree DIR clean
@@ -268,6 +270,9 @@ def gen_cdb(tree: str, force: bool) -> tuple[int, int]:
         # alone turns asm/atomic_lse.h into a screen of errors.
         kept = [e for e in entries if not e["file"].endswith(".S")]
         assembly = len(entries) - len(kept)
+        if REFERENCE:
+            have = {e["file"] for e in kept}
+            kept += [u for u in load_reference(REFERENCE) if u["file"] not in have]
         write_text(units_path, json.dumps(kept))
         write_text(
             os.path.join(out_dir, ASSEMBLER_UNITS_FILE), json.dumps([e for e in entries if e["file"].endswith(".S")])
@@ -284,19 +289,40 @@ def gen_cdb(tree: str, force: bool) -> tuple[int, int]:
     return len(first), assembly + len(units) - len(first)
 
 
+CDB_KEYS = ("directory", "file", "arguments", "command", "output")
+REFERENCE_FILES = "reference-files.json"
+
+
 def cdb_entries(tree: str) -> list[dict]:
     with open(os.path.join(cache_dir(tree), "compile_commands.json")) as f:
-        return json.load(f)
+        return attach_reference(json.load(f), cache_dir(tree))
+
+
+def attach_reference(entries: list[dict], where: str) -> list[dict]:
+    """clangd refuses a database entry with a key it does not know, so which
+    entries are reference compiles is kept beside it and put back on reading."""
+    try:
+        with open(os.path.join(where, REFERENCE_FILES)) as f:
+            side = json.load(f)
+    except (OSError, ValueError):
+        return entries
+    for e in entries:
+        if e["file"] in side:
+            e["reference"] = side[e["file"]]
+    return entries
 
 
 def write_cdb(tree: str, entries: list[dict], where: str | None = None) -> None:
     """Replace the database in one step, since clangd may read it at any time."""
     path = os.path.join(where or cache_dir(tree), "compile_commands.json")
     with open(path + ".tmp", "w") as f:
-        json.dump(entries, f, indent=1)
+        json.dump([{k: e[k] for k in CDB_KEYS if k in e} for e in entries], f, indent=1)
     os.replace(path + ".tmp", path)
+    side = {e["file"]: e["reference"] for e in entries if e.get("reference")}
+    write_text(os.path.join(os.path.dirname(path), REFERENCE_FILES), json.dumps(side))
 
 
+REFERENCE: str | None = None
 UNITS_FILE = "units.json"
 ASSEMBLER_UNITS_FILE = "assembler-units.json"
 SHELL_FILE = "build_shell.json"
@@ -309,6 +335,16 @@ def build_units(tree: str) -> list[dict]:
         raise SystemExit(f"{path} is missing: run gen for {tree} first")
     with open(path) as f:
         return json.load(f)
+
+
+def load_reference(path: str) -> list[dict]:
+    """The compiles of the drivers the build does not make, as a dry run of an
+    objtree of their own wrote them, each marked as such."""
+    with open(path) as f:
+        units = json.load(f)
+    for u in units:
+        u["reference"] = True
+    return units
 
 
 def unit_deps(unit: dict, symbols: bool = False) -> tuple[str, ...] | None:
@@ -1010,7 +1046,7 @@ def rewrite_entries(
     )
     cdb = os.path.join(where or cache_dir(tree), "compile_commands.json")
     with open(cdb) as f:
-        entries = json.load(f)
+        entries = attach_reference(json.load(f), os.path.dirname(cdb))
     for e in entries:
         args = entry_args(e)
         sig = signature(args)
@@ -1532,7 +1568,7 @@ def tree_fragments(
     for top in sorted(os.listdir(ksrc)):
         if os.path.isdir(os.path.join(ksrc, top)) and not top.startswith(".") and top not in used:
             dead.append(f"{top}/")
-    stray = unparseable_sources(tree, entries, verbose)
+    stray = unparseable_sources(tree, [e for e in entries if not e.get("reference")], verbose)
 
     if dead or stray:
         if verbose:
@@ -2348,12 +2384,15 @@ def cmd_gen(args) -> int:
         if fence:
             print(f"    {disarmed} counted_by macro(s) disarmed on {disarm_counted_by(tree, fence)} command lines")
         src = [e for e in cdb_entries(tree) if built(e)]
-        floor = header_floor(tree, src)
+        # Headers take their context from what the build compiles; the drivers it
+        # does not make keep their entries and are read by nothing here.
+        own = [e for e in src if not e.get("reference")]
+        floor = header_floor(tree, own)
         print(f"    header floor: {floor}, what most sources include first")
         if not args.no_header_context:
-            extra, chosen = header_entries(tree, src, verbose=True, floor=floor, truth=truth)
+            extra, chosen = header_entries(tree, own, verbose=True, floor=floor, truth=truth)
             if not args.no_macro_state:
-                by_rel = {os.path.relpath(e["file"], ksrc): e for e in src}
+                by_rel = {os.path.relpath(e["file"], ksrc): e for e in own}
                 done = inactive_regions.settle(
                     view,
                     cache_dir(tree),
@@ -2483,7 +2522,10 @@ def build_readings(tree: str, shell: list[str], jobs: int):
     """Every distinct reading of each file the build compiled, over all units,
     and how many units there were, were carried over and were refused."""
     ksrc = kernel_root(tree)
-    units = build_units(tree)
+    # The drivers the build does not make are parsed by clangd from their own
+    # command lines and never preprocessed here: each would be read again
+    # whenever a header it shares with the build changes.
+    units = [u for u in build_units(tree) if not u.get("reference")]
     memo = inactive_regions.Memo(os.path.join(cache_dir(tree), "readings"), code=inactive_regions.collector_code())
     got = inactive_regions.Readings(units)
     shown = [0.0]
@@ -2928,6 +2970,11 @@ def main() -> int:
         "stdin attached; gen keeps it for regions",
     )
     ap.add_argument(
+        "--reference",
+        metavar="FILE",
+        help="the compiles of the drivers the build does not make (units.json of a dry run); gen adds them",
+    )
+    ap.add_argument(
         "--peer",
         action="append",
         default=[],
@@ -3049,6 +3096,8 @@ def main() -> int:
     d.add_argument("name")
 
     args = ap.parse_args()
+    global REFERENCE
+    REFERENCE = args.reference
     if args.cmd == "drop":
         write_tree_block(args.name, None)
         return 0

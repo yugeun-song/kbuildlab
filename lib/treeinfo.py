@@ -272,7 +272,20 @@ def info(tid, live=None, deep=False, every=None, describe=True):
         d["dirty"] = bool(_git(src, "status", "--porcelain", "--untracked-files=no")) if git else None
         d["data_size"] = _du(d["data"]) if os.path.isdir(d["data"]) else None
         d["settings"] = {k: conf_get(tdir, k) for k in conf_keys(tdir)}
+        d["drivers"] = drivers(tdir, d["data"])
     return d
+
+
+def drivers(tdir, data):
+    """DRIVERS and what its last trim turned off, from the data directory."""
+    out = {"mode": conf_get(tdir, "DRIVERS") or "guest"}
+    try:
+        with open(os.path.join(data, "drivers", "trim.json")) as f:
+            trim = json.load(f)
+        out.update(hardware=trim["hardware"], off=len(trim["dropped"]), units=trim["units"])
+    except (OSError, ValueError, KeyError):
+        pass
+    return out
 
 
 def _age(stamp):
@@ -407,6 +420,19 @@ def cmd_inspect(args):
         + (c("32", OK + " ok") if not d["problems"] else c("31", NO + " " + "; ".join(d["problems"])))
     )
     git = "%s%s" % (d["describe"] or "-", c("33", " (modified)") if d.get("dirty") else "")
+    dv = d["drivers"]
+    if "off" in dv:
+        dtext = "%s  %d of %d hardware drivers off, %d of %d driver units built" % (
+            dv["mode"],
+            dv["off"],
+            dv["hardware"],
+            dv["units"][1],
+            dv["units"][0],
+        )
+    elif dv["mode"] == "all":
+        dtext = "all  every driver the configuration has"
+    else:
+        dtext = "guest  not scanned yet, so every driver is built (kbuildlab drivers scan)"
     rows = [
         ("id", d["id"]),
         ("kernel", "%s%s" % (d["version"] or "-", ("  release " + d["release"]) if d["release"] else "")),
@@ -418,6 +444,7 @@ def cmd_inspect(args):
             "%s (%s)%s" % (d["ref"] or "-", d["upstream"], ("  origin " + d["origin"]) if d.get("origin") else ""),
         ),
         ("built", "%s%s" % (d["built"] or "no vmlinux", ("  " + d["compiler"]) if d["compiler"] else "")),
+        ("drivers", dtext),
         ("boot", "%s  gdb :%s  qmp :%s" % (d["boot"], d["gdb_port"] or "-", d["qmp_port"] or "-")),
         ("config", d["config"] + "/tree.conf"),
         ("data", "%s%s" % (d["data"], ("  " + d["data_size"]) if d.get("data_size") else "  (empty)")),

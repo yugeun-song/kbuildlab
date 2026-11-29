@@ -58,7 +58,7 @@ _clangd_index() { # _clangd_index TREE [gen|warm]
     [[ -n "${KBL_CLANGD_JOBS:-}" ]] && jobs=(-j "$KBL_CLANGD_JOBS")
     if [[ "$phase" != warm ]]; then
         local -a gencmd=(python3 "${KBL_REPO}/lib/index/clangd.py" --tree "$tree" "${wsopt[@]+"${wsopt[@]}"}"
-            "${peers[@]}" --build-shell "$(printf '%q ' "${_KBL_RUN[@]}")" gen --force
+            ${_KBL_DRV_REF:+--reference "$_KBL_DRV_REF"} "${peers[@]}" --build-shell "$(printf '%q ' "${_KBL_RUN[@]}")" gen --force
             "${jobs[@]+"${jobs[@]}"}")
         say "indexing     clangd (compile_commands.json, out of tree)"
         if [[ "${KBL_TAGS_FRESH:-0}" == 1 ]]; then
@@ -108,8 +108,9 @@ _part_inputs() { # _part_inputs TREE tags|clangd|kmx
     local k
     _build_inputs "$1" || return 1
     case "$2" in
-        tags) printf 'tags %s\n' "${KBL_TAGS_VIEW:-1}" ;;
-        clangd) printf 'clangd %s %s warm %s\n' "${KBL_CLANGD:-1}" "$(clangd --version 2>/dev/null | head -1)" "${KBL_CLANGD_WARM:-1}" ;;
+        tags) printf 'tags %s drivers %s\n' "${KBL_TAGS_VIEW:-1}" "${KBL_DRIVERS_INDEX:-1}" ;;
+        clangd) printf 'clangd %s %s warm %s drivers %s\n' "${KBL_CLANGD:-1}" "$(clangd --version 2>/dev/null | head -1)" \
+            "${KBL_CLANGD_WARM:-1}" "${KBL_DRIVERS_INDEX:-1}" ;;
         kmx)
             k="$(command -v kmx 2>/dev/null)"
             printf 'kmx %s %s\n' "${KBL_KMX:-1}" "${k:+$(stat -L -c '%s %Y' "$k" 2>/dev/null)}"
@@ -244,6 +245,10 @@ cmd_tags() {
         rm -f "$(_stamp "$tree" kmx)"
         kin="$(_part_inputs "$tree" kmx)"
     fi
+    # Every index takes every driver the source has, built or not: a dry run's
+    # compiles name the rest (lib/drivers.sh).
+    _KBL_DRV_REF=""
+    [[ $tags -eq 0 && $clangd -eq 0 ]] || _drv_reference "$tree"
     # Asked for clangd alone, its failure is the command's.
     if [[ $clangd -eq 1 ]]; then
         _index_part "$cwhy" _clangd_index "$tree" gen || {
@@ -352,7 +357,8 @@ _index_view() {
     local -a jobs=()
     [[ -n "${KBL_CLANGD_JOBS:-}" ]] && jobs=(-j "$KBL_CLANGD_JOBS")
     say "indexing     $name as its build compiled it (out of tree, $up)"
-    "${py[@]}" build --build-shell "$(printf '%q ' "${_KBL_RUN[@]}")" "${jobs[@]+"${jobs[@]}"}" ${fresh:+--fresh}
+    "${py[@]}" build --build-shell "$(printf '%q ' "${_KBL_RUN[@]}")" "${jobs[@]+"${jobs[@]}"}" ${fresh:+--fresh} \
+        ${_KBL_DRV_REF:+--reference "$_KBL_DRV_REF"}
     rc=$?
     if [[ $rc -eq 2 ]]; then
         rm -f "$st/tags.prev"

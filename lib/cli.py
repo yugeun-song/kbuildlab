@@ -31,6 +31,7 @@ ID_NOTE = "TREE is a tree's ID or a unique prefix of it; a path is not accepted 
 FW_ACTIONS = ("show", "update", "build", "check", "own", "global")
 DT_ACTIONS = ("show", "edit", "apply", "rebase", "detach", "reset", "diff", "probe", "check")
 DT_STAGES = ("machine", "firmware", "base", "custom", "booted")
+DRV_ACTIONS = ("show", "why", "scan", "check", "guest", "all")
 
 
 class Opt:
@@ -191,7 +192,7 @@ COMMANDS = [
     ),
     Cmd(
         "update",
-        "one pass: check, sync, keep .config, incremental build, modules, indexes, then a summary",
+        "one pass: check, sync, keep .config, incremental build, modules, a boot on each scanned machine, indexes, then a summary",
         "[TREE...|--all] [--no-tags] [--no-clangd] [--no-warm] [--fresh]",
         args=["tree*"],
         notes=[
@@ -199,6 +200,8 @@ COMMANDS = [
             "With no option it does all of it: the kernel and its modules, ctags, cscope, gtags, "
             "clangd's database and index, and kmx, on all cores while memory lasts, several "
             "trees at once where one tree would leave cores idle.",
+            "A tree with DRIVERS=guest is booted, once rebuilt, on each machine its drivers were scanned on, "
+            "and scanned again when a device lost its driver (BOOT in the table).",
             "Everything is incremental first. A failed incremental build discards what the failure "
             "names and tries again; only when that does not help is the whole build wiped.",
             "Trees are fetched in the background at the start; a failed fetch is retried after "
@@ -224,7 +227,7 @@ COMMANDS = [
     ),
     Cmd(
         "config",
-        "make or keep .config (the recorded one, the existing one, or defconfig) and merge the tree's config-fragment",
+        "make or keep .config (the recorded one, the existing one, or defconfig), merge the tree's config-fragment, and with DRIVERS=guest turn off the drivers its guests do not bind",
         "[TREE] [--preset]",
         args=["tree"],
         notes=[TREE_NOTE],
@@ -308,7 +311,8 @@ COMMANDS = [
             "The machine takes the size of its memory and the number of its CPUs from the tree's own "
             "device tree; whatever else it states otherwise than QEMU does for that machine is "
             "refused. rebase writes the tree again onto the machine it asks for, or onto one that "
-            "changed, keeping what is the tree's own: /chosen, /aliases, what it set aside.",
+            "changed, keeping what is the tree's own: /chosen, /aliases, what it set aside, an "
+            "iommu-map said again as the iommus a kernel that reads no iommu-map takes.",
             "A run refuses a tree that is not the one attached: a source edited after its build, a "
             "machine other than the one it states, a loader that rewrites it. check tells, and "
             "while a guest of the tree runs it reads that guest's kernel through QEMU's monitor and "
@@ -331,6 +335,35 @@ COMMANDS = [
             Opt("--source", "show: print the stage's source"),
             Opt("--json", "show: the stage's files and structure as JSON"),
             Opt("--yes|-y", "do not ask", when="reset"),
+        ],
+    ),
+    Cmd(
+        "drivers",
+        "the device drivers a tree builds: those its guests bind, or every one",
+        "[show|scan|check|guest|all] [TREE...|--all] [--dropped|--json] | why SYMBOL [TREE]",
+        args=["drvarg*"],
+        notes=[
+            TREE_NOTE,
+            "DRIVERS=guest in tree.conf, the default, builds the drivers the tree's guests bind and turns "
+            "off every other hardware driver: a symbol defined under drivers/ or sound/ whose objects "
+            "declare a device ID table, register no bus and bind by more than driver_override. A driver "
+            "a preset, the config-fragment or a board's KCONFIG names stays, and so does every library "
+            "and framework: one that only unused drivers select keeps the smallest of them. DRIVERS=all "
+            "builds every driver. ctags, cscope, gtags and clangd keep what they held before the trim: the "
+            "drivers it turns off are read off a dry run (make -n) of the full answers in an objtree of "
+            "their own.",
+            "show tells what the tree builds and why; why SYMBOL tells it for one driver. scan builds every "
+            "driver, boots each machine the tree runs on (its own with every emulated controller and, where "
+            "it has one, its IOMMU, and each board its .config carries), records what bound in "
+            "lab/trees/ID/drivers, then trims, builds and checks. check boots each scanned machine again and "
+            "compares. guest and all set DRIVERS and apply it to .config. update checks every tree it "
+            "rebuilt and scans again when a device lost its driver.",
+            "To keep one more driver, name it in the tree's config-fragment (CONFIG_IGB=m).",
+        ],
+        opts=[
+            Opt("--all", "every registered tree"),
+            Opt("--dropped", "show: list every driver turned off"),
+            Opt("--json", "show: the last trim's decisions as JSON"),
         ],
     ),
     Cmd(
@@ -684,6 +717,14 @@ def _values(kind, pos, cur):
                 _emit("value", port, "%s, %s%s" % (tree, g.get("boot") or "?", ", frozen" if g.get("frozen") else ""))
         if not rows:
             print("@message\tno live guest (kbuildlab run starts one)")
+    elif kind == "drvarg":
+        if pos[:1] == ["why"] and len(pos) == 1:
+            print("@message\ta Kconfig symbol, such as ICE or CONFIG_ICE")
+            return
+        if not pos:
+            for a in DRV_ACTIONS:
+                _emit("value", a)
+        _values("tree", pos, cur)
     elif kind in ("fwarg", "dtarg"):
         actions = FW_ACTIONS if kind == "fwarg" else DT_ACTIONS
         act = pos[0] if pos and pos[0] in actions else None

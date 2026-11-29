@@ -17,10 +17,9 @@ import os
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 here = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(here), "lib"))
-import english  # noqa: E402
 
 failed = 0
 checked = 0
@@ -60,6 +59,22 @@ def typed(root):
     return True
 
 
+def foreign(text):
+    for number, line in enumerate(text.splitlines(), 1):
+        letters = sorted({c for c in line if c.isalpha() and "LATIN" not in unicodedata.name(c, "")})
+        if letters:
+            return number, "".join(letters)
+    return None
+
+
+def read(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    if b"\0" in data:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
 def in_english(root):
     rc, out, err = run(root, "git", "ls-files", "-z")
     check(rc == 0, "git lists the tracked files of %s" % root, err)
@@ -68,8 +83,8 @@ def in_english(root):
         path = os.path.join(root, name)
         if not os.path.isfile(path) or os.path.islink(path):
             continue
-        text = english.read(path)
-        hit = english.foreign(text) if text is not None else None
+        text = read(path)
+        hit = foreign(text) if text is not None else None
         if hit:
             found.append("%s:%d: %s" % (name, hit[0], hit[1]))
     check(not found, "every tracked file is in English", "\n".join(found))
@@ -78,7 +93,7 @@ def in_english(root):
     found = []
     for record in out.split("\x01"):
         commit, _, message = record.strip().partition("\0")
-        hit = english.foreign(message)
+        hit = foreign(message)
         if hit:
             found.append("%s: %s" % (commit, hit[1]))
     check(not found, "every commit message is in English", "\n".join(found))

@@ -2,8 +2,21 @@ _DT_ACTIONS="show edit apply rebase detach reset diff probe check"
 _DT_STAGES="machine firmware base custom booted"
 _DT_OWN="the machine takes the size of its memory and the number of its CPUs from the tree, and qemu is asked
        for the tree it then makes: whatever else the two state differently is hardware qemu has no machine
-       for; a tree of its own adds to /chosen, /aliases and /reserved-memory"
+       for; a tree of its own adds to /chosen, /aliases and /reserved-memory, and for a kernel that reads
+       no iommu-map it says a PCI host's map again as the iommus that kernel reads"
 _DT_ROOM="what a tree sets aside lies in the machine's memory, clear of what is set aside or loaded there already"
+
+# A kernel that reads no iommu-map finds the IOMMU behind a PCI host through the
+# host's iommus, with each device's requester ID as its stream ID.
+_dt_reads_iommu_map() { # _dt_reads_iommu_map SRC
+    grep -rqsF '"iommu-map"' "$1/drivers/of" "$1/drivers/pci" "$1/drivers/iommu"
+}
+
+_dt_unstated() { # _dt_unstated TREE WHAT LINES
+    printf '%s\n' "$(kbl_tree_label "$1")'s kernel reads no iommu-map, so the PCI devices behind its IOMMU reach it only
+       through an iommus on their host, and $2 does not say so:
+$(head -8 <<<"$3" | sed 's/^/         /')"
+}
 
 _dt_rule() { # _dt_rule LINES
     grep -q '^[^!]' <<<"$1" && printf '       %s\n' "$_DT_OWN"
@@ -26,8 +39,11 @@ _dt_is_tree() { # _dt_is_tree WORD
 }
 
 _dt_context() { # _dt_context TREE BOOT BOARD
-    local tree="$1" boot="$2" board="$3" arch bconf
+    local tree="$1" boot="$2" board="$3" arch bconf src
     arch="$(kbl_tree_arch "$tree")" || exit 1
+    src="$(kbl_tree_src "$tree")" || exit 1
+    _dt_iommus=""
+    _dt_reads_iommu_map "$src" || _dt_iommus=--iommus
     if [[ -n "$board" ]]; then
         [[ -z "$boot" || "$boot" == direct ]] || die "dt: --boot $boot contradicts --board $board (a board boots directly)"
         bconf="$KBL_REPO/boards/$board.conf"
@@ -363,7 +379,7 @@ _dt_apply() { # _dt_apply [FILE]
             exit 1
             ;;
     esac
-    lost="$(_dt_fdt agrees "$_dt_dir/$_dt_base.dtb" "$new")"
+    lost="$(_dt_fdt agrees "$_dt_dir/$_dt_base.dtb" "$new" ${_dt_iommus:+"$_dt_iommus"})"
     case $? in
         0) ;;
         1)
@@ -514,9 +530,16 @@ _dt_edit() {
     _dt_ensure_base || _dt_no_tree
     if [[ ! -f "$src" ]]; then
         mkdir -p "$(dirname "$src")" || die "dt: cannot create $(dirname "$src") (DT_DIR in $_dt_tree/tree.conf)"
-        _dt_decompile "$_dt_dir/$_dt_base.dtb" "$src"
+        if [[ -n "$_dt_iommus" ]] && ! _dt_fdt unstated "$_dt_dir/$_dt_base.dtb" >/dev/null \
+            && _dt_fdt restate "$_dt_dir/$_dt_base.dtb" "$_dt_dir/.edit.dtb" >/dev/null; then
+            _dt_decompile "$_dt_dir/.edit.dtb" "$src"
+            rm -f "$_dt_dir/.edit.dtb"
+            say "source       $src, made from the $_dt_base's tree with its iommu-map said again as the iommus this kernel reads"
+        else
+            _dt_decompile "$_dt_dir/$_dt_base.dtb" "$src"
+            say "source       $src, made from the $_dt_base's tree"
+        fi
         cp -f "$_dt_dir/$_dt_base.dtb" "$_dt_dir/custom.base.dtb" || die "dt: cannot write $_dt_dir/custom.base.dtb"
-        say "source       $src, made from the $_dt_base's tree"
     fi
     ed="${VISUAL:-${EDITOR:-}}"
     [[ -n "$ed" ]] || die "dt edit: neither \$VISUAL nor \$EDITOR is set; the source is $src
@@ -632,7 +655,7 @@ EOF
         else
             [[ "$(sed -n 's/^source //p' "$_dt_dir/custom.id" 2>/dev/null)" == "$(sha256sum <"$_dt_src" | cut -c1-64)" ]] \
                 || note="$note; the source changed since this build (kbuildlab dt apply $label)"
-            _dt_fdt agrees "$_dt_dir/$_dt_base.dtb" "$_dt_dir/custom.dtb" >/dev/null 2>&1 \
+            _dt_fdt agrees "$_dt_dir/$_dt_base.dtb" "$_dt_dir/custom.dtb" ${_dt_iommus:+"$_dt_iommus"} >/dev/null 2>&1 \
                 || note="$note; it does not agree with the machine as it is now (kbuildlab dt check $label)"
             say "custom       $_dt_src, built as $_dt_dir/custom.dtb  $(date -r "$_dt_dir/custom.dtb" '+%Y-%m-%d %H:%M')  $note"
             note="$(tr '\n' ' ' <"$_dt_dir/custom.machine" 2>/dev/null | sed 's/ $//')"
@@ -710,6 +733,18 @@ _dt_live() { # _dt_live LABEL: hold each running guest of the tree against the t
     return $rc
 }
 
+_dt_iommus_row() { # _dt_iommus_row BLOB WHAT HINT
+    local n
+    [[ -n "$_dt_iommus" && -z "$_dt_board" && "$(kbl_tree_get "$_dt_tree" IOMMU)" == 1 ]] || return 0
+    if n="$(_dt_fdt unstated "$1")"; then
+        ok "iommus       this kernel reads no iommu-map, and $2 says each again as the iommus it reads"
+    else
+        bad "iommus       this kernel reads no iommu-map, and $2 does not say it again as iommus ($3):"
+        head -8 <<<"$n" | sed 's/^/       /'
+        return 1
+    fi
+}
+
 _dt_check() {
     local label rc=0 n f="$_dt_dir/custom.dtb"
     label="$(kbl_tree_label "$_dt_tree")"
@@ -733,6 +768,7 @@ _dt_check() {
             bad "attached     a tree is marked attached and there is none (kbuildlab dt detach $label)"
             rc=1
         }
+        _dt_iommus_row "$_dt_dir/$_dt_base.dtb" "the $_dt_base's own tree" "kbuildlab dt edit $label" || rc=1
         _dt_live "$label" || rc=1
         return $rc
     fi
@@ -752,13 +788,14 @@ _dt_check() {
         bad "source       $_dt_src changed since custom.dtb was built (kbuildlab dt apply $label)"
         rc=1
     fi
-    if n="$(_dt_fdt agrees "$_dt_dir/$_dt_base.dtb" "$f")"; then
+    if n="$(_dt_fdt agrees "$_dt_dir/$_dt_base.dtb" "$f" ${_dt_iommus:+"$_dt_iommus"})"; then
         ok "agrees       it states the machine's hardware as the $_dt_base hands it on, and sets aside only memory it has"
     else
         bad "agrees       it does not agree with the machine as it is now:"
         head -8 <<<"$n" | sed 's/^/       /'
         rc=1
     fi
+    _dt_iommus_row "$f" "it" "add it to $_dt_src" || rc=1
     n="$(_dt_fdt machine "$f" 2>/dev/null)"
     if [[ -n "$n" && "$n" == "$(_dt_fdt machine "$_dt_dir/machine.dtb" 2>/dev/null)" && "$(_dt_asks "$f")" == "$(cat "$_dt_dir/custom.machine" 2>/dev/null)" ]]; then
         ok "qemu         is started with what the tree states: $(tr '\n' ' ' <<<"$n" | sed 's/ $//; s/mem \([^ ]*\)/\1 of memory,/; s/smp \([^ ]*\)/\1 CPU(s)/')"

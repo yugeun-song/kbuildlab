@@ -45,8 +45,9 @@ SRC=@SRC@
 # where the two conflict -- the way to undo a flag the kernel hard-codes without
 # editing it.  Keep it to debug-information flags, which gcc guarantees do not
 # change code generation; anything that changes the objects belongs in the
-# config, where the read-back check can see it.
-# KCFLAGS=-fvar-tracking-assignments
+# config, where the read-back check can see it.  -g3 emits DWARF macro
+# definitions so gdb can expand and evaluate kernel macros.
+KCFLAGS=-g3
 
 # QEMU.  Filled in by the arch template; edit freely.
 #
@@ -133,12 +134,21 @@ SRC=@SRC@
 # --- a device to write a driver for ------------------------------------------
 # PCIE_DEVICES puts each qemu -device spec, split on blanks, behind a PCIe root
 # port of its own; QEMU's edu has no Linux driver and is there to write one.
-# IOMMU=1 routes device DMA through the machine's IOMMU.  EXT_MODULES lists
+# IOMMU=1, the default every arch template states, routes device DMA through
+# the machine's IOMMU; IOMMU=0 is the machine without one.  EXT_MODULES lists
 # out-of-tree module directories that `kbuildlab build` builds against this tree
 # and stages for the guest.
 # PCIE_DEVICES=edu
 # IOMMU=1
 # EXT_MODULES=~/drivers/edu
+
+# --- device drivers ----------------------------------------------------------
+# DRIVERS=guest, the default, builds the drivers this tree's guests bind, as
+# `kbuildlab drivers scan` measured them, and turns the other hardware drivers
+# off; every library and framework stays, and so does a driver a preset or the
+# config-fragment names (CONFIG_IGB=m).  DRIVERS=all builds every driver the
+# configuration has.  `kbuildlab drivers guest|all` sets it and applies it.
+# DRIVERS=all
 
 # --- a u-boot boot -------------------------------------------------------------
 # Where boot.scr loads the kernel image and the initramfs.  QEMU's virt machine

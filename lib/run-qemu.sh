@@ -1045,7 +1045,7 @@ USAGE
         -chardev stdio,id=kblcon,mux=on,signal=off)
     # On a board the console is one of its UARTs; the UARTs before it get a null backend.
     for ((_u = 0; _u < _buart; _u++)); do CMD+=(-serial null); done
-    CMD+=(-serial chardev:kblcon -mon chardev=kblcon,mode=readline)
+    CMD+=(-serial chardev:kblcon -object monitor-hmp,id=kblhmp,chardev=kblcon,readline=on)
     case "$_iommu" in
         intel-iommu) CMD+=(-device intel-iommu) ;;
         riscv-iommu-pci) CMD+=(-device riscv-iommu-pci,off=off) ;;
@@ -1512,8 +1512,10 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
         fi
         qmpsock="$_statedir/kbl-qmp-${PORT}.sock"
         rm -f "$qmpsock"
-        CMD+=(-qmp "unix:${qmpsock},server=on,wait=off"
-            -qmp "tcp:127.0.0.1:${QMPPORT},server=on,wait=off")
+        CMD+=(-chardev "socket,id=kblqmpunix,path=${qmpsock},server=on,wait=off"
+            -object monitor-qmp,id=kblqmp0,chardev=kblqmpunix
+            -chardev "socket,id=kblqmptcp,host=127.0.0.1,port=${QMPPORT},server=on,wait=off"
+            -object monitor-qmp,id=kblqmp1,chardev=kblqmptcp)
         # advertises the guest's VMCOREINFO note; the guest half is
         # CONFIG_FW_CFG_SYSFS + CONFIG_VMCORE_INFO
         if [[ $_nofwcfg -eq 0 ]]; then
@@ -1585,6 +1587,39 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     CMD+=(${_qargs[@]+"${_qargs[@]}"})
     CMD+=("${EXTRA[@]+"${EXTRA[@]}"}")
 
+    # Every virtio PCI device is a modern one (virtio 1.0, which every kernel
+    # here drives), never the legacy interface.  It reaches memory around the
+    # IOMMU unless it negotiates VIRTIO_F_ACCESS_PLATFORM, which a kernel that
+    # does not know the flag (before Linux 4.8) refuses, and so does a driver
+    # that clears it, as the balloon's does: it hands the host guest-physical
+    # pages.  qemu fails such a device when the flag is offered, so it is not.
+    _viommu=0
+    _vaccess=0
+    _vrefuse=" "
+    _vout=()
+    if [[ -n "$_iommu" ]] && grep -qE '^#define VIRTIO_F_(ACCESS|IOMMU)_PLATFORM\b' \
+        "$src/include/uapi/linux/virtio_config.h" 2>/dev/null; then
+        _vaccess=1
+        _vrefuse=" $(grep -lE '__virtio_clear_bit\([^,]+, *VIRTIO_F_(ACCESS|IOMMU)_PLATFORM\)' "$src"/drivers/virtio/*.c 2>/dev/null \
+            | xargs -r sed -nE 's/.*\{ *VIRTIO_ID_([A-Z0-9_]+) *,.*/\1/p' | tr 'A-Z_' 'a-z-' | sort -u | tr '\n' ' ')"
+    fi
+    for ((_i = 0; _i < ${#CMD[@]} - 1; _i++)); do
+        _d="${CMD[_i + 1]}"
+        [[ "${CMD[_i]}" == -device && "${_d%%,*}" == virtio-* && "${_d%%,*}" != *-device ]] || continue
+        [[ ",$_d," == *,disable-legacy=* ]] || _d="$_d,disable-legacy=on"
+        _n="${_d%%,*}"
+        _n="${_n#virtio-}"
+        if [[ $_vaccess -eq 0 || ",$_d," == *,iommu_platform=* ]]; then
+            :
+        elif [[ "$_vrefuse" == *" ${_n%%-pci*} "* ]]; then
+            _vout+=("${_d%%,*}")
+        else
+            _d="$_d,iommu_platform=on"
+            _viommu=$((_viommu + 1))
+        fi
+        CMD[_i + 1]="$_d"
+    done
+
     _dumpdtb() { # _dumpdtb OUT [OPTION-LEFT-OUT]
         local out="$1" skip="${2:-}" i
         local -a c=()
@@ -1623,7 +1658,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
 $(_dt diff "$_dt_dir/machine.dtb" "$_dtmp" | head -8 | sed 's/^/         /')
        an option of this run that changes the machine does not go with a device tree of the tree's own:
        state it in tree.conf or in the tree, or pass --no-dtb"
-        _lost="$(_dt agrees "$_dt_dir/$_dt_base.dtb" "$_dtb" ${_loads[@]+"${_loads[@]}"})"
+        _lost="$(_dt agrees "$_dt_dir/$_dt_base.dtb" "$_dtb" ${_dt_iommus:+"$_dt_iommus"} ${_loads[@]+"${_loads[@]}"})"
         case $? in
             0) ;;
             1) die "$_dtb does not agree with the machine $_dtl boots on, in $(wc -l <<<"$_lost") place(s):
@@ -1632,6 +1667,10 @@ $(_dt_rule "$_lost")
        --no-dtb boots without the tree" ;;
             *) die "cannot hold $_dtb against $_dt_dir/$_dt_base.dtb" ;;
         esac
+        if [[ -n "$_iommu" && -n "$_dt_iommus" ]] && ! _lost="$(_dt unstated "$_dtb")"; then
+            die "$(_dt_unstated "$tree" "$_dtb" "$_lost")
+       add it to $_dt_src (kbuildlab dt edit $_dtl), or pass --no-iommu"
+        fi
         [[ $_dtown -eq 0 ]] || rm -f "$_dtdir"/booted.dtb "$_dtdir"/booted.dts "$_dtdir"/booted.id "$_dtdir"/booted.lost
         if [[ "$BOOT" == direct ]]; then
             _dumpdtb "$_dtmp" || die "qemu does not start with $_dtb: $(cat "$_dtmp.err" 2>/dev/null)"
@@ -1644,6 +1683,14 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
                 printf 'captured %s\nport %s\nhow as qemu hands it on\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$PORT" >"$_dtdir/booted.id"
             fi
         fi
+        rm -f "$_dtmp" "$_dtmp.err"
+        _dtmp=""
+    elif [[ -n "$_iommu" && -n "$_dt_iommus" && "$arch" != x86_64 && "$BOOT" != uefi ]]; then
+        _dtmp="$(mktemp -p "$_statedir" "kbl-tmp-${PORT}.XXXXXX")" || die "cannot write $_statedir"
+        _dumpdtb "$_dtmp" || die "qemu does not start with this run's command line: $(cat "$_dtmp.err" 2>/dev/null)"
+        _lost="$(_dt unstated "$_dtmp")" || die "$(_dt_unstated "$tree" "the machine's own tree" "$_lost")
+       kbuildlab dt edit $(kbl_tree_label "$tree") makes a tree of its own that does (VISUAL=true takes it as made)
+       and attaches it; --no-iommu boots without the IOMMU"
         rm -f "$_dtmp" "$_dtmp.err"
         _dtmp=""
     fi
@@ -1735,7 +1782,46 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
     [[ $persist_ok -eq 1 ]] && say "persist      $persist_disk -> guest /persist (survives reboot)"
     [[ "$EMULATE" == 1 ]] && say "emulate      nvme, virtio-scsi, usb, virtio input/gpu/sound/crypto/balloon/console, can x2"
     [[ ${#_pcie[@]} -gt 0 ]] && say "pcie         ${_pcie[*]}, each behind a root port of its own"
-    [[ -n "$_iommu" ]] && say "iommu        $_iommu: device DMA goes through IOVA mappings"
+    # Whether the kernel's own DMA API maps through the IOMMU, read from the kernel:
+    # not without dma-iommu (CONFIG_IOMMU_DMA, which riscv lacks), not in identity
+    # domains by default, and not where a device tree names the IOMMU to a driver
+    # with no of_xlate to read it (v4.6's SMMUv3).  VFIO's domains translate anyway.
+    _iwhy=""
+    if [[ -z "$_iommu" ]]; then
+        :
+    elif ! grep -qx 'CONFIG_IOMMU_DMA=y' "$src/.config"; then
+        _iwhy="no CONFIG_IOMMU_DMA"
+    elif grep -qx 'CONFIG_IOMMU_DEFAULT_PASSTHROUGH=y' "$src/.config"; then
+        _iwhy="CONFIG_IOMMU_DEFAULT_PASSTHROUGH"
+    elif [[ " $append " =~ \ (iommu=pt|iommu\.passthrough=(1|y|Y|on|true))\  ]]; then
+        _iwhy="${BASH_REMATCH[1]}"
+    elif [[ "$arch" != x86_64 ]]; then
+        _ifiles=()
+        while IFS= read -r _mk; do
+            _d="${_mk%/*}"
+            for _o in $(sed -nE "s/^obj-\\\$\\($_isym\\)[[:space:]]*\\+?=//p" "$_mk"); do
+                if [[ "$_d" != "$src/drivers/iommu" ]]; then
+                    _ifiles+=("$_d")
+                elif [[ "$_o" == */ ]]; then
+                    _ifiles+=("$_d/${_o%/}")
+                elif [[ -f "$_d/${_o%.o}.c" ]]; then
+                    _ifiles+=("$_d/${_o%.o}.c")
+                else
+                    for _m in $(sed -nE "s/^${_o%.o}-(y|objs)[[:space:]]*[:+]?=//p" "$_mk"); do _ifiles+=("$_d/${_m%.o}.c"); done
+                fi
+            done
+        done < <(grep -rlE --include=Makefile --include=Kbuild "^obj-\\\$\\($_isym\\)" "$src/drivers/iommu" 2>/dev/null)
+        [[ ${#_ifiles[@]} -eq 0 ]] || grep -rqsE '\.of_xlate[[:space:]]*=' "${_ifiles[@]}" </dev/null \
+            || _iwhy="its driver has no of_xlate"
+    fi
+    _vsay=""
+    [[ $_viommu -gt 0 ]] && _vsay=", virtio's too ($_viommu device(s), iommu_platform=on)"
+    [[ ${#_vout[@]} -gt 0 ]] && _vsay="$_vsay; not ${_vout[*]}, whose kernel driver refuses VIRTIO_F_ACCESS_PLATFORM"
+    if [[ -n "$_iommu" && -z "$_iwhy" ]]; then
+        say "iommu        $_iommu: device DMA goes through IOVA mappings$_vsay"
+    elif [[ -n "$_iommu" ]]; then
+        say "iommu        $_iommu: devices sit behind it$_vsay; the DMA API maps around it ($_iwhy), so only VFIO's domains translate"
+    fi
     [[ $QMP -eq 1 ]] && say "qmp          :$QMPPORT and $qmpsock$([[ $_nofwcfg -eq 0 ]] && echo ' (drgn reads the guest here; it does not pause it)')" \
         || say "qmp          none (--no-qmp) -- drgn has no way in"
     [[ $KASLR -eq 1 ]] && say "kaslr        on (randomized; 'kearly kaslr auto' calibrates the slide)" \

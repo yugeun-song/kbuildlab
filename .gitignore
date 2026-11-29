@@ -1,3 +1,13 @@
+# Python caches
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+
+# gdb / debugger scratch
+.gdb_history
+*.log
+
 # Kernel trees and build output live in a WORKSPACE, never in this repository.
 # They are tens of gigabytes, they are not ours to version, and a built vmlinux
 # records absolute paths in DW_AT_comp_dir -- moving one silently breaks source
@@ -8,12 +18,66 @@
 *.qcow2
 vmlinux
 System.map
+
+# Source indexes
 tags
 cscope.*
 
-__pycache__/
-*.py[cod]
-*.log
-.gdb_history
+# Editors
 /.vscode/
-/.claude/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local plan and report files in the lab workspace
+/lab/workspace/FIRMWARE-PLAN.md
+/lab/workspace/REPORT.md
+
+# AI tool artifacts
+.agent/
+.agents/
+.aider*
+.augment/
+.claude/
+.cline/
+.codeium/
+.codex/
+.continue/
+.crush/
+.cursor/
+.devin/
+.factory/
+.gemini/
+.junie/
+.kiro/
+.mcp.json
+.opencode/
+.qwen/
+.roo/
+.roomodes
+.serena/
+.specstory/
+.windsurf/
+_agent/
+_agents/
+opencode.json
+opencode.jsonc
+.clinerules
+.cursorrules
+.github/copilot-instructions.md
+.github/instructions/
+.goosehints
+.hermes.md
+.roorules*
+.rules
+.windsurfrules
+AGENT.md
+AGENTS.local.md
+AGENTS.override.md
+CLAUDE.local.md
+CRUSH.local.md
+CRUSH.md
+HERMES.md
+QWEN.md
+WARP.md

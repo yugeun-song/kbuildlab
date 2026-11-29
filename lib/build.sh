@@ -96,6 +96,23 @@ _in_container() { # _in_container WORKDIR CMD...
     "${_KBL_RUN[@]}" "$@"
 }
 
+# The -v argument that shows SRC as an out-of-tree build needs it: an overlay
+# whose upper layer, made in DIR before the mount, holds whiteouts over the
+# in-tree build's .config and generated headers.  Nothing is copied up or
+# removed, so it works when a file there carries a group the user namespace
+# cannot map (removing it in the view fails with EOVERFLOW).
+_clean_view() { # _clean_view SRC DIR
+    local src="$1" dir="$2" p
+    rm -rf -- "${dir:?}" && mkdir -p "$dir/upper" "$dir/work" || return 1
+    for p in "$src/.config" "$src/.config.old" "$src/include/config" "$src/include/generated" \
+        "$src"/arch/*/include/generated; do
+        [[ -e "$p" || -L "$p" ]] || continue
+        p="${p#"$src"/}"
+        mkdir -p "$dir/upper/$(dirname -- "$p")" && mknod "$dir/upper/$p" c 0 0 || return 1
+    done
+    printf '%s\n' "$src:$src:O,upperdir=$dir/upper,workdir=$dir/work"
+}
+
 _cross() {
     case "$1" in
         arm64 | aarch64) echo "aarch64-linux-gnu-" ;;
@@ -146,6 +163,9 @@ _tree_gcc() { kbl_tree_get "$1" GCC; }
 # One such flag needs no tree to ask for it: a kernel whose Makefile turns off
 # var-tracking-assignments, as older ones did for compilers long gone, gets it
 # back, since it is what lets gdb say where a local lives after optimisation.
+# Whenever CONFIG_DEBUG_INFO=y is enabled in .config, kbuildlab also adds -g3
+# (unless KCFLAGS already specifies another -g* debug level), so gdb receives
+# DWARF macro definitions without changing code generation.
 # The one exception to the rule above is also read off the Makefile: a kernel
 # that never turns PIE off was written for compilers that did not default to
 # it, and under one that does its arm64 modules cannot build at all
@@ -158,11 +178,16 @@ _tree_gcc() { kbl_tree_get "$1" GCC; }
 # changed and compiles everything again.  Later kernels fixed make-cmd with a
 # $(pound); given on the command line, that definition fixes this kernel too.
 _cc_args() { # _cc_args TREE ARCH
-    local g pre hf kf mk
+    local g pre hf kf src mk
     g="$(_tree_gcc "$1")"
     kf="$(kbl_tree_get "$1" KCFLAGS)"
     hf="$(kbl_tree_get "$1" HOSTCC_FLAGS)"
-    mk="$(kbl_tree_src "$1")/Makefile"
+    src="$(kbl_tree_src "$1")"
+    mk="$src/Makefile"
+    if grep -qx 'CONFIG_DEBUG_INFO=y' "$src/.config" 2>/dev/null \
+        && [[ ! " $kf " =~ [[:space:]]-g([0-3]|gdb[0-3]?)[[:space:]] ]]; then
+        kf="-g3${kf:+ $kf}"
+    fi
     if grep -q -- '-fno-var-tracking-assignments' "$mk" 2>/dev/null \
         && [[ " $kf " != *" -fvar-tracking-assignments "* ]]; then
         kf="${kf:+$kf }-fvar-tracking-assignments"
@@ -181,6 +206,13 @@ _cc_args() { # _cc_args TREE ARCH
         printf '%s\n' "HOSTCC=gcc $hf"
     fi
     [[ -n "$kf" ]] && printf '%s\n' "KCFLAGS=$kf"
+    # Kbuild strips DEBUG_CFLAGS when generating .s files (bounds.s,
+    # asm-offsets.s, rq-offsets.s), but KCFLAGS bypasses that filter. With -g3,
+    # GCC splits long .debug_macro strings across .ascii lines; a line starting
+    # with "->" matches sed-offsets and corrupts the generated header.
+    if [[ " $kf " =~ [[:space:]]-g ]]; then
+        printf '%s\n' 'cmd_cc_s_c=$(CC) $(filter-out $(DEBUG_CFLAGS) $(CC_FLAGS_LTO) -g%, $(c_flags)) $(DISABLE_LTO) -fverbose-asm -S -o $@ $<'
+    fi
     local inc
     inc="$(kbl_tree_src "$1")/scripts/Kbuild.include"
     if grep -qF 'subst \#,\\\#,' "$inc" 2>/dev/null && ! grep -q '^pound' "$inc"; then
@@ -336,6 +368,9 @@ cmd_config() {
         fi
     fi
 
+    # A trimmed .config (DRIVERS=guest) gets its full answers back before
+    # anything is merged into it; the guest's drivers are trimmed from them last.
+    _drv_untrim "$tree"
     local rec="${KBL_LAB}/trees/$(basename "$tree")/defconfig"
     if [[ ! -f "$src/.config" && -f "$rec" ]]; then
         say "restoring    the recorded config, $rec"
@@ -368,7 +403,9 @@ cmd_config() {
             --olddefconfig "$(printf '%q ' "${_KBL_RUN[@]}" "${_KBL_MAKE[@]}" olddefconfig)" \
             "${soft[@]}" || die "the soft presets could not be applied"
     fi
+    # The record is of the full answers; the .config left behind is the guest's.
     _record "$tree"
+    _drv_trim "$tree"
 }
 
 # A kernel's VERSION.PATCHLEVEL as one number, read from its own Makefile.

@@ -1,0 +1,3 @@
+# The machine's IOMMU (IOMMU=1): virt's SMMUv3.  v4.6 has the driver, and its
+# arm64 defconfig leaves it off.
+CONFIG_ARM_SMMU_V3=y

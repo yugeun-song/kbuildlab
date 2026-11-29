@@ -1,6 +1,6 @@
 # `update`: one pass over a tree -- check, sync, keep .config, incremental
-# build, modules, indexes -- then a summary.  Sourced by bin/kbuildlab after
-# lib/common.sh.
+# build, modules, a boot on each scanned machine, indexes -- then a summary.
+# Sourced by bin/kbuildlab after lib/common.sh.
 
 # ---------------------------------------------------------------- update
 # An update keeps the tree's answers: no --preset, because re-merging the
@@ -74,14 +74,21 @@ _update_report() { # _update_report TREE BEFORE
 }
 
 # One stage of an update, in a subshell so a `die` inside it ends only that
-# stage, with its outcome and duration appended to the run's record.
+# stage, with its outcome and duration appended to the run's record.  A stage
+# that succeeds but writes to _KBL_NOTES is recorded as warned.
 _update_stage() { # _update_stage RECORD NAME STAGE CMD...
-    local rec="$1" name="$2" stage="$3" t0=$SECONDS rc
+    local rec="$1" name="$2" stage="$3" t0=$SECONDS rc res=ok _KBL_NOTES
     shift 3
-    ("$@")
+    _KBL_NOTES="$(mktemp "$rec.notes.XXXXXX")" || die "cannot write beside $rec"
+    (
+        export _KBL_NOTES
+        "$@"
+    )
     rc=$?
-    printf '%s\t%s\t%s\t%s\n' "$name" "$stage" "$([[ $rc -eq 0 ]] && echo ok || echo fail)" \
-        "$((SECONDS - t0))" >>"$rec"
+    [[ $rc -eq 0 ]] || res=fail
+    [[ $rc -eq 0 && -s "$_KBL_NOTES" ]] && res=warn
+    rm -f "$_KBL_NOTES"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$stage" "$res" "$((SECONDS - t0))" >>"$rec"
     return $rc
 }
 
@@ -152,14 +159,20 @@ _update_one() { # _update_one TREE RECORD NOTAGS DIR PID [TAGS-OPTION...]
     fi
     src="$(kbl_tree_src "$tree")" || return 1
     if [[ $synced -eq 1 ]] && _build_current "$tree"; then
-        local at p
+        local at p booted=0
         local -a stale=()
         at="$(_src_head "$src" | cut -c1-12)"
         printf '%s\t%s\t%s\t%s\n' "$name" config same 0 "$name" build same 0 >>"$rec"
+        if _drv_verified "$tree"; then
+            printf '%s\t%s\t%s\t%s\n' "$name" boot same 0 >>"$rec"
+        else
+            say "current      built at $at, the newest commit, but not yet booted against its scan"
+            _update_stage "$rec" "$name" boot _update_drivers "$tree" || booted=1
+        fi
         if [[ "$notags" == 1 ]]; then
             printf '%s\t%s\t%s\t%s\n' "$name" tags skip 0 >>"$rec"
             say "current      built at $at, the newest commit; config and build skipped"
-            return 0
+            return "$booted"
         fi
         for p in tags clangd kmx; do
             if [[ $# -gt 0 ]] || ! _part_current "$tree" "$p"; then stale+=("$p"); fi
@@ -167,11 +180,11 @@ _update_one() { # _update_one TREE RECORD NOTAGS DIR PID [TAGS-OPTION...]
         if [[ ${#stale[@]} -eq 0 ]]; then
             printf '%s\t%s\t%s\t%s\n' "$name" tags same 0 >>"$rec"
             say "current      built and indexed at $at, the newest commit; skipped"
-            return 0
+            return "$booted"
         fi
         say "current      built at $at, the newest commit; config and build skipped, redoing ${stale[*]}"
         _KBL_INDEX_QUEUE+=("$tree"$'\t'"${stale[*]}")
-        return 0
+        return "$booted"
     fi
     # Taken before cmd_config, which merges a tree's own fragment.
     before="$(dirname "$rec")/config.before"
@@ -183,12 +196,45 @@ _update_one() { # _update_one TREE RECORD NOTAGS DIR PID [TAGS-OPTION...]
     }
     rm -f "$before"
     _update_stage "$rec" "$name" build cmd_build "$tree" || return 1
+    local booted=0
+    _update_stage "$rec" "$name" boot _update_drivers "$tree" || booted=1
     if [[ "$notags" == 1 ]]; then
         printf '%s\t%s\t%s\t%s\n' "$name" tags skip 0 >>"$rec"
     else
         _KBL_INDEX_QUEUE+=("$tree"$'\t')
     fi
-    [[ $synced -eq 1 ]]
+    [[ $synced -eq 1 && $booted -eq 0 ]]
+}
+
+# Every build boots once on each machine the tree's guests were scanned on,
+# held against what bound then.  A device that lost its driver means this
+# kernel needs one the scan did not see: the tree is scanned again with every
+# driver built, and trimmed anew.  A device still unbound then was broken by
+# something else, and the stage fails naming it.
+_update_drivers() { # _update_drivers TREE
+    local tree="$1" before
+    _drv_mode "$tree"
+    if [[ "$_KBL_DRV_MODE" == all ]]; then
+        say "drivers      every one is built (DRIVERS=all); nothing to boot against"
+        return 0
+    fi
+    if [[ ! -s "$(_drv_record "$tree")" ]]; then
+        _drv_scan "$tree"
+        return
+    fi
+    if _drv_stale "$tree"; then
+        say "drivers      the machines $(kbl_tree_label "$tree") boots on changed since its scan (tree.conf, its device tree, its .config); scanning again"
+        _drv_scan "$tree"
+        return
+    fi
+    _drv_check "$tree" && return 0
+    warn "$(kbl_tree_label "$tree"): a device the scan saw bound lost its driver (above); scanning again with every driver built"
+    before="$(_drv_work "$tree")/record.before"
+    cp -f "$(_drv_record "$tree")" "$before" || return 1
+    _drv_scan "$tree" || return 1
+    python3 "$KBL_REPO/lib/drivers.py" gone --old "$before" --new "$(_drv_record "$tree")" && return 0
+    warn "$(kbl_tree_label "$tree"): no driver binds the device(s) above even with every driver its .config allows built, so no trim did this (a qemu option, a driver turned off by hand, the kernel); the new scan leaves them out"
+    return 1
 }
 
 _update_index_one() { # _update_index_one TREE DIR JOBS PARTS [TAGS-OPTION...]
@@ -277,7 +323,7 @@ _update_warm() { # _update_warm RECORD QUEUE
 _update_config() { # _update_config TREE BEFORE
     local src
     cmd_config "$1"
-    _kmake "$1" olddefconfig || die "olddefconfig failed"
+    _kmake "$1" olddefconfig >/dev/null || die "olddefconfig failed"
     src="$(kbl_tree_src "$1")" || exit 1
     [[ -s "$2" ]] && cmp -s "$2" "$src/.config" && touch -r "$2" "$src/.config"
     _update_report "$1" "$2"
@@ -357,8 +403,8 @@ _update_dt() { # _update_dt RECORD TREE...
 }
 
 _update_summary() { # _update_summary RECORD
-    local rec="$1" name stage res secs t same=0
-    local -a order=() stages=(check sync config build tags dt)
+    local rec="$1" name stage res secs t same=0 warned=0
+    local -a order=() stages=(check sync config build boot tags dt)
     local -A cell=() total=()
     while IFS=$'\t' read -r name stage res secs; do
         [[ -n "${total[$name]+x}" ]] || {
@@ -372,7 +418,7 @@ _update_summary() { # _update_summary RECORD
     local w=4
     for name in "${order[@]}"; do ((${#name} > w)) && w=${#name}; done
     echo
-    printf '%s%-*s  %-6s %-6s %-6s %-6s %-6s %-6s %s%s\n' "$KBL_B" "$w" TREE CHECK SYNC CONFIG BUILD TAGS DT TIME "$KBL_0"
+    printf '%s%-*s  %-6s %-6s %-6s %-6s %-6s %-6s %-6s %s%s\n' "$KBL_B" "$w" TREE CHECK SYNC CONFIG BUILD BOOT TAGS DT TIME "$KBL_0"
     # Each mark is one column wide but ✓ and ✗ are three bytes, and printf pads
     # by bytes, so the mark is printed alone and the column padded after it.
     for name in "${order[@]}"; do
@@ -381,6 +427,10 @@ _update_summary() { # _update_summary RECORD
             case "${cell["$name:$stage"]:-}" in
                 ok) printf ' %s%s%s     ' "$KBL_G" "$KBL_OK" "$KBL_0" ;;
                 fail) printf ' %s%s%s     ' "$KBL_R" "$KBL_NO" "$KBL_0" ;;
+                warn)
+                    printf ' %s!%s     ' "$KBL_Y" "$KBL_0"
+                    warned=1
+                    ;;
                 same)
                     printf ' %s=%s     ' "$KBL_G" "$KBL_0"
                     same=1
@@ -392,6 +442,7 @@ _update_summary() { # _update_summary RECORD
         printf ' %dm%02ds\n' $((t / 60)) $((t % 60))
     done
     [[ $same -eq 1 ]] && printf '%s= already done at the newest commit, nothing changed since; skipped%s\n' "$KBL_D" "$KBL_0"
+    [[ $warned -eq 1 ]] && printf '%s! done, with warnings (above) of what the kernel printed and the scan did not%s\n' "$KBL_Y" "$KBL_0"
     return 0
 }
 

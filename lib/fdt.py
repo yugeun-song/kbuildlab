@@ -7,9 +7,13 @@ fdt.py id FILE                 a digest of the hardware it describes (/chosen le
 fdt.py check FILE              status 0 for a well-formed blob
 fdt.py kind FILE               tree or overlay; status 2 when FILE is no blob
 fdt.py carried WANT GOT        what of WANT did not arrive in GOT; status 1 when something did not
-fdt.py agrees BASE OWN [--load NAME START SIZE]...
+fdt.py agrees BASE OWN [--iommus] [--load NAME START SIZE]...
                                where OWN states other hardware than BASE, sets memory aside that
-                               the machine lacks, or covers what is loaded at START; status 1 then
+                               the machine lacks, or covers what is loaded at START; status 1 then.
+                               --iommus: OWN may restate an iommu-map as the iommus a kernel that
+                               reads no iommu-map takes it from
+fdt.py unstated FILE           the iommu-maps FILE does not restate so; status 1 when there are
+fdt.py restate FILE OUT        write as OUT the tree FILE with each iommu-map restated so
 fdt.py machine FILE            the machine FILE asks for: its memory in MiB and its CPUs
 fdt.py rebase OLD OWN NEW OUT  OWN was written on the machine's tree OLD; write as OUT the
                                machine's tree NEW with what is OWN's own carried over; status 1
@@ -574,7 +578,57 @@ def aside(tree):
     return merged(unmapped), merged(kept), placed
 
 
-def agrees(base, own, loads=()):
+def restatement(node, tree):
+    """The iommus that states node's iommu-map for a kernel that reads no iommu-map.
+
+    Such a kernel finds the IOMMU of a PCI host's devices through the host's iommus
+    and takes each device's stream ID to be its requester ID, so only a map one to
+    one onto IOMMUs of one cell is said again; None for any other.
+    """
+    value = node.props.get("iommu-map", b"")
+    if not value or len(value) % 16 or "iommu-map-mask" in node.props:
+        return None
+    cells = node.cells("iommu-map")
+    handles = {n.cell("phandle"): n for n in tree.root.walk() if n.cells("phandle")}
+    out = []
+    for i in range(0, len(cells), 4):
+        rid, handle, base = cells[i : i + 3]
+        target = handles.get(handle)
+        if target is None or target.cells("#iommu-cells") != [1] or base != rid:
+            return None
+        out += [handle, base]
+    return struct.pack(">%dI" % len(out), *out)
+
+
+def unstated(tree):
+    out = []
+    for n in tree.root.walk():
+        if "iommu-map" not in n.props:
+            continue
+        value = restatement(n, tree)
+        if value is None:
+            out.append("! %s iommu-map: not one to one onto IOMMUs of one cell, so no iommus says it again" % n.path)
+        elif n.props.get("iommus") != value:
+            out.append("%s iommus: %s" % (n.path, render(value, SHOWN_CELLS)))
+    return out
+
+
+def restate(tree):
+    made = Tree(_copy(tree.root), list(tree.reserve), dict(tree.header))
+    lines = []
+    for n in made.root.walk():
+        if "iommu-map" in n.props:
+            value = restatement(n, made)
+            if value is None:
+                lines.append(
+                    "! %s iommu-map: not one to one onto IOMMUs of one cell, so no iommus says it again" % n.path
+                )
+            else:
+                n.props["iommus"] = value
+    return made, lines
+
+
+def agrees(base, own, loads=(), iommus=False):
     out, added = [], []
 
     def same(x, y):
@@ -588,7 +642,7 @@ def agrees(base, own, loads=()):
                     % (path, k, render(v, SHOWN_CELLS) or "(empty)", render(y.props[k], SHOWN_CELLS) or "(empty)")
                 )
         for k, v in y.props.items():
-            if k not in x.props:
+            if k not in x.props and not (iommus and k == "iommus" and v == restatement(x, base)):
                 out.append("+ %s %s%s" % (path, k, (": " + render(v, SHOWN_CELLS)) if v else ""))
 
     def visit(x, y):
@@ -752,7 +806,7 @@ def _handles(tree):
 
 
 def rebase(old, own, new):
-    out = []
+    out, restated = [], []
 
     def same(x, y):
         path = x.path
@@ -768,6 +822,9 @@ def rebase(old, own, new):
                 )
         for k, v in y.props.items():
             if k not in x.props and k != "phandle":
+                if k == "iommus" and v == restatement(x, old):
+                    restated.append(path)
+                    continue
                 out.append("+ %s %s%s" % (path, k, (": " + render(v, SHOWN_CELLS)) if v else ""))
 
     was, now = _handles(old), _handles(own)
@@ -850,6 +907,13 @@ def rebase(old, own, new):
                 kept.append(_copy(n, has))
                 has.children.append(kept[-1])
     made.reserve.extend(r for r in own.reserve if r not in old.reserve and r not in made.reserve)
+    for path in restated:
+        node = made.node(path)
+        value = restatement(node, made) if node is not None else None
+        if value is None:
+            out.append("! %s iommus: the machine qemu makes has no iommu-map there to say again" % path)
+        else:
+            node.props["iommus"] = value
     for top in kept:
         for n in top.walk():
             handle = n.cell("phandle")
@@ -920,6 +984,9 @@ def main(argv):
             if lines:
                 print("\n".join(lines))
             return 1 if lines else 0
+        iommus = cmd == "agrees" and "--iommus" in args[2:]
+        if iommus:
+            args = args[:2] + [a for a in args[2:] if a != "--iommus"]
         if cmd == "agrees" and len(args) >= 2 and (len(args) - 2) % 4 == 0:
             loads = []
             for i in range(2, len(args), 4):
@@ -927,7 +994,7 @@ def main(argv):
                     break
                 loads.append((args[i + 1], int(args[i + 2], 0), int(args[i + 3], 0)))
             else:
-                lines = agrees(load(args[0]), load(args[1]), loads)
+                lines = agrees(load(args[0]), load(args[1]), loads, iommus)
                 if lines:
                     print("\n".join(lines))
                 return 1 if lines else 0
@@ -945,6 +1012,23 @@ def main(argv):
             with open(args[3] + ".part", "wb") as f:
                 f.write(blob)
             os.replace(args[3] + ".part", args[3])
+            return 0
+        if cmd == "unstated" and len(args) == 1:
+            lines = unstated(load(args[0]))
+            if lines:
+                print("\n".join(lines))
+            return 1 if lines else 0
+        if cmd == "restate" and len(args) == 2:
+            made, lines = restate(load(args[0]))
+            if lines:
+                print("\n".join(lines))
+                return 1
+            blob = write(made)
+            if diff(made, parse(blob)):
+                raise FdtError("what was written does not read back as the tree made")
+            with open(args[1] + ".part", "wb") as f:
+                f.write(blob)
+            os.replace(args[1] + ".part", args[1])
             return 0
         if cmd == "prop" and len(args) == 3:
             node = load(args[0]).node(args[1])

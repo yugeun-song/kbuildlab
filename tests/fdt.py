@@ -346,6 +346,61 @@ def agreement(tmp, t, variant, made):
     check(wrong == 0, "300 sets of regions are agreed to or refused as plain interval arithmetic says")
 
 
+HOSTS = r"""
+/dts-v1/;
+/ {
+    #address-cells = <2>;
+    #size-cells = <2>;
+    smmuv3@9050000 { compatible = "arm,smmu-v3"; reg = <0x0 0x9050000 0x0 0x20000>; #iommu-cells = <%s>; phandle = <%s>; };
+    other@9060000 { reg = <0x0 0x9060000 0x0 0x1000>; #iommu-cells = <1>; phandle = <0x8006>; };
+    pcie@10000000 { device_type = "pci"; reg = <0x40 0x10000000 0x0 0x10000000>; %s };
+};
+"""
+
+
+def restating(tmp):
+    def tree(text="iommu-map = <0x0 0x8005 0x0 0x10000>;", handle="0x8005", cells="1"):
+        return fdt.parse(dtc(HOSTS % (cells, handle, text), os.path.join(tmp, "h.dtb")))
+
+    base = tree()
+    said = struct.pack(">2I", 0x8005, 0)
+    check(fdt.restatement(base.node("/pcie@10000000"), base) == said, "an identity iommu-map is said again as iommus")
+    own = tree("iommu-map = <0x0 0x8005 0x0 0x10000>; iommus = <0x8005 0x0>;")
+    check(fdt.agrees(base, own) == ["+ /pcie@10000000 iommus: <0x8005 0x0>"], "iommus is new hardware by default")
+    check(fdt.agrees(base, own, iommus=True) == [], "and the same wiring for a kernel that reads no iommu-map")
+    wrong = tree("iommu-map = <0x0 0x8005 0x0 0x10000>; iommus = <0x8006 0x0>;")
+    check(fdt.agrees(base, wrong, iommus=True) != [], "an iommus naming another IOMMU is not the same wiring")
+    for text, cells, what in (
+        ("iommu-map = <0x0 0x8005 0x100 0x10000>;", "1", "a map that moves stream IDs"),
+        ("iommu-map = <0x0 0x8005 0x0 0x10000>; iommu-map-mask = <0xff>;", "1", "a masked map"),
+        ("iommu-map = <0x0 0x8005 0x0 0x10000>;", "0", "an IOMMU of no cells"),
+        ("iommu-map = <0x0 0x8009 0x0 0x10000>;", "1", "a map to no node"),
+    ):
+        t = tree(text, cells=cells)
+        lines = fdt.unstated(t)
+        check(
+            fdt.restatement(t.node("/pcie@10000000"), t) is None and len(lines) == 1 and lines[0].startswith("! "),
+            "%s is not said again" % what,
+        )
+    check(fdt.unstated(base) == ["/pcie@10000000 iommus: <0x8005 0x0>"], "a tree without it is named")
+    check(fdt.unstated(own) == [] and fdt.unstated(tree("")) == [], "one with it, or with no iommu-map, is not")
+    made, lines = fdt.restate(base)
+    check(lines == [] and fdt.diff(made, own) == [], "restate writes it as said")
+    check(fdt.diff(fdt.parse(fdt.write(made)), made) == [], "and the tree it made can be written")
+    onto = tree("iommu-map = <0x0 0x8007 0x0 0x10000>;", handle="0x8007")
+    moved, lines = fdt.rebase(base, own, onto)
+    check(
+        lines == [] and moved.node("/pcie@10000000").props.get("iommus") == struct.pack(">2I", 0x8007, 0),
+        "rebase says it again for the machine's IOMMU as that machine numbers it",
+    )
+    check(fdt.agrees(onto, moved, iommus=True) == [], "and the rebased tree agrees")
+    lines = fdt.rebase(base, own, tree(""))[1]
+    check(
+        lines == ["! /pcie@10000000 iommus: the machine qemu makes has no iommu-map there to say again"],
+        "a machine without the map takes no iommus",
+    )
+
+
 THIRD = (
     'cpu@2 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <2>; enable-method = "psci"; status = "fail"; };'
 )
@@ -637,6 +692,7 @@ def unit(tmp):
     )
 
     moving(tmp, t, variant)
+    restating(tmp)
     stated(tmp, t, variant)
 
     check(fdt.is_overlay(fdt.parse(overlay)) and not fdt.is_overlay(t), "an overlay is told from a tree")
@@ -739,6 +795,10 @@ def exercise(data, others=()):
     assert fdt.diff(tree, tree) == []
     assert fdt.carried(tree, tree) == []
     assert fdt.agrees(tree, tree) == []
+    assert fdt.agrees(tree, tree, iommus=True) == []
+    fdt.unstated(tree)
+    made, lines = fdt.restate(tree)
+    assert lines or fdt.unstated(made) == []
     back = fdt.parse(fdt.write(tree))
     assert fdt.diff(tree, back) == [] and back.reserve == tree.reserve and mine(back) == mine(tree)
     fdt.rebase(tree, tree, tree)

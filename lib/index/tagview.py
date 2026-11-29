@@ -104,6 +104,51 @@ def unit_files(ksrc: str, unit: dict) -> set[str] | None:
     return {d for d in deps if not os.path.isabs(d) and not d.startswith("..")}
 
 
+def load_reference(path: str) -> list[dict]:
+    """The compiles of the drivers the build does not make, as a dry run of an
+    objtree of their own wrote them (lib/drivers.py reference)."""
+    with open(path) as f:
+        return json.load(f)
+
+
+def named_by(ksrc: str, units: list[dict], compiled: set[str]) -> set[str]:
+    """What the drivers the build does not make bring in, read as text: their
+    sources, and each file an #include of theirs reaches, under whatever #if it
+    stands, that no built unit compiles.  Shown whole, nothing is preprocessed
+    for them, so a change elsewhere costs nothing here."""
+    out: set[str] = set()
+    todo: list[tuple[str, list[str]]] = []
+    for u in units:
+        args, dirs = clangd.entry_args(u), []
+        for i, a in enumerate(args):
+            d = a[2:] if a.startswith("-I") and len(a) > 2 else args[i + 1] if a == "-I" and i + 1 < len(args) else ""
+            if d:
+                d = os.path.relpath(os.path.normpath(os.path.join(u["directory"], d)), ksrc)
+                if not d.startswith("..") and d not in dirs:
+                    dirs.append(d)
+        rel = os.path.relpath(u["file"], ksrc)
+        if rel not in compiled and rel not in out:
+            out.add(rel)
+            todo.append((rel, dirs))
+    while todo:
+        rel, dirs = todo.pop()
+        try:
+            with open(os.path.join(ksrc, rel), encoding="utf-8", errors="replace") as f:
+                names = clangd._INCLUDE_RE.findall(f.read())
+        except OSError:
+            continue
+        for name in names:
+            for d in [os.path.dirname(rel)] + dirs:
+                cand = os.path.normpath(os.path.join(d, name))
+                if cand.startswith("..") or not os.path.isfile(os.path.join(ksrc, cand)):
+                    continue
+                if cand not in compiled and cand not in out:
+                    out.add(cand)
+                    todo.append((cand, dirs))
+                break
+    return out
+
+
 def forced_closure(shell: list[str], ksrc: str, units: list[dict]) -> set[str]:
     probes: dict[tuple, list[str]] = {}
     for u in units:
@@ -293,6 +338,10 @@ def cmd_build(args) -> int:
     ksrc = clangd.kernel_root(tree)
     shell = shlex.split(args.build_shell)
     units = recorded_units(ksrc)
+    extra: list[dict] = []
+    if units and args.reference:
+        have = {u["file"] for u in units}
+        extra = [u for u in load_reference(args.reference) if u["file"] not in have]
     if not units:
         print(f"    no compile recorded in {ksrc}: nothing to read the view from")
         return 2
@@ -333,8 +382,11 @@ def cmd_build(args) -> int:
         unsure.add(os.path.relpath(u["file"], ksrc))
         unsure |= unit_files(ksrc, u) or set()
     compiled |= forced_closure(shell, ksrc, units)
+    whole = named_by(ksrc, extra, compiled)
+    if extra:
+        print(f"    {len(extra)} driver(s) the build does not make: {len(whole)} file(s) of theirs shown whole")
 
-    names = listed(os.path.join(args.view, "state"), compiled)
+    names = listed(os.path.join(args.view, "state"), compiled | whole)
     up = os.path.join(args.view, "upper")
     before = set(load(os.path.join(args.view, STATE), []))
     want: dict[str, bytes | None] = {}
@@ -345,6 +397,8 @@ def cmd_build(args) -> int:
         if not os.path.isfile(path):
             continue
         if rel in unsure:
+            want[rel] = None
+        elif rel in whole:
             want[rel] = None
         elif rel not in compiled:
             want[rel] = b""
@@ -535,6 +589,7 @@ def main() -> int:
         "with the kernel source as its working directory and stdin attached",
     )
     b.add_argument("-j", "--jobs", type=int, default=0)
+    b.add_argument("--reference", metavar="FILE", help="compiles of the drivers the build does not make")
     b.add_argument(
         "--fresh", action="store_true", help="read every unit again, borrowing no reading from the clangd index"
     )

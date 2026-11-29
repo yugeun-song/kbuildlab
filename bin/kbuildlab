@@ -36,6 +36,8 @@ source "${KBL_REPO}/lib/host.sh"
 source "${KBL_REPO}/lib/firmware.sh"
 # shellcheck source=/dev/null
 source "${KBL_REPO}/lib/dt.sh"
+# shellcheck source=/dev/null
+source "${KBL_REPO}/lib/drivers.sh"
 
 usage() {
     cat <<USAGE
@@ -67,8 +69,9 @@ Build:
   kbuildlab update [TREE...|--all] [--no-tags] [--no-clangd] [--no-warm] [--fresh]
                                             one pass: check, sync, keep .config
                                             (olddefconfig + report), incremental
-                                            build, modules, ctags/cscope/gtags,
-                                            clangd -- then a summary
+                                            build, modules, a boot on each scanned
+                                            machine, ctags/cscope/gtags, clangd --
+                                            then a summary
   kbuildlab sync   [TREE]                   fetch, and fast-forward to the newest
                                             patch level of the tracked version
   kbuildlab config [TREE] [--preset]        apply the debuggability preset; its soft
@@ -79,6 +82,12 @@ Build:
                                             build in the container, then the tree's
                                             EXT_MODULES; --ext-only builds just those,
                                             --fresh wipes the build first
+  kbuildlab drivers [show|scan|check|guest|all] [TREE...|--all]
+                                            the device drivers it builds: those its
+                                            guests bind (guest, the default) or every
+                                            one (all); scan boots each machine to
+                                            measure them, check boots them again
+  kbuildlab drivers why SYMBOL [TREE]       why one driver is built or not
   kbuildlab tags   [TREE] [--no-clangd]     refresh ctags, cscope, gtags and the
                           [--clangd-only]     clangd index (KBL_CLANGD=0,
                           [--no-warm]         KBL_CLANGD_WARM=0 turn clangd off;
@@ -234,6 +243,7 @@ _kbl_lock() {
     case "$cmd" in
         sync | config | build | tags | update | image | rm | mv | prune) _writes=1 ;;
         firmware) case " $* " in *" update "* | *" build "* | *" own "*) _writes=1 ;; esac ;;
+        drivers) case " $* " in *" scan "* | *" check "* | *" guest "* | *" all "*) _writes=1 ;; esac ;;
     esac
     if [[ $_writes -eq 1 && -z ${_KBL_LOCKED-} ]]; then
         # In the environment from the start, so that /proc shows it for every
@@ -270,6 +280,7 @@ _kbl_lock() {
         prune) cmd_prune "$@" ;;
         firmware) cmd_firmware "$@" ;;
         dt) cmd_dt "$@" ;;
+        drivers) cmd_drivers "$@" ;;
         containers) cmd_containers "$@" ;;
         doctor) cmd_doctor ;;
         help | -h | --help) cmd_help "$@" ;;

@@ -52,10 +52,12 @@ and with no option it does all of it:
 it checks what the tree needs, syncs (fast-forwarding a tracked branch, never a
 pinned tag), keeps **the .config you already had** (`olddefconfig`, then a report
 of what changed and of any preset line the newer source dropped, repairing
-neither), rebuilds incrementally with the modules, and refreshes ctags, cscope,
-gtags, clangd's database and index, and kmx. `--no-tags`, `--no-clangd` and
+neither), rebuilds incrementally with the modules, boots each build not yet
+booted that way (one `kbuildlab build` made too) on the machines its drivers
+were scanned on (BOOT, see Device drivers), and
+refreshes ctags, cscope, gtags, clangd's database and index, and kmx. `--no-tags`, `--no-clangd` and
 `--no-warm` leave parts out; `--fresh` rebuilds the indexes from nothing. Each tree runs on its
-own, and a table at the end says which stages passed.
+own, and a table at the end says which stages passed (`!`: passed, with warnings above).
 
 Every tree is fetched in the background as the update starts; a pinned tag the
 clone has is not fetched. A failed fetch is retried after the other trees, then
@@ -98,7 +100,8 @@ of it as works:
 `build --fresh` wipes on request. A failed build from scratch leaves no kernel
 binary. Commands that write (`sync`,
 `config`, `build`, `tags`, `update`, `image`, `rm`, `mv`, `prune`) run one at a
-time; a second one waits for the first.
+time, and so do `drivers scan`, `check`, `guest` and `all`; a second one waits
+for the first.
 
 `kbuildlab help COMMAND`, or `COMMAND --help`, prints one command's options. Tab
 lists what may come next: commands, options and their values, registered trees,
@@ -158,9 +161,8 @@ Every `config` and `update` records the tree in this repository under
 `lab/workspace/` keeps the workspace's own files (those at its top and at the top
 of each directory a `tree.conf` points into, where the rootfs and firmware are
 built) and `sources` (path, URL and commit of each non-kernel checkout, such as
-buildroot). A file over GitHub's 100 MiB limit is left out by name, and so is one
-that is not in English: this repository holds English only. A record spells the
-workspace path as `@KBL_WORKSPACE@`, so it names no machine.
+buildroot). A file over GitHub's 100 MiB limit is left out by name. A
+record spells the workspace path as `@KBL_WORKSPACE@`, so it names no machine.
 
 So the workspace can be deleted, or kbuildlab cloned onto another machine:
 
@@ -172,6 +174,75 @@ kbuildlab sync ID && kbuildlab config ID         # config starts from the record
 `init --restore` never overwrites a file that is there, and brings each tree back
 under the ID it was recorded with. Commit `lab/` to keep it.
 
+### Device drivers
+
+Most of `drivers/` and `sound/` drives hardware no guest has. `DRIVERS=guest` in
+`tree.conf`, the default, builds the drivers the tree's guests bind and turns the
+other hardware drivers off, with the libraries only they used; `DRIVERS=all`
+builds every driver the configuration has.
+
+```
+kbuildlab drivers [show|scan|check|guest|all] [TREE...|--all] [--dropped|--json]
+kbuildlab drivers why SYMBOL [TREE]          why one driver is built or not
+```
+
+`scan` builds every driver and boots each machine the tree runs on: its own with
+every controller `--emulate` attaches and, where the machine and the `.config`
+have one, its IOMMU (once more without the tree's own device tree when that tree
+describes none), and each board whose `KCONFIG` the `.config` carries. drgn reads
+each kernel's driver core through QEMU's monitor; a bound driver's address names
+the object that defines it, and the Makefiles name its Kconfig symbol.
+`lab/trees/ID/drivers` records the drivers and the sysfs bindings of each machine.
+`config` then turns off every hardware driver none of them bound and no preset,
+`config-fragment` or board names.
+
+A hardware driver is a symbol defined under `drivers/` or `sound/` whose every
+object declares a device ID table (`MODULE_DEVICE_TABLE`, an OF or ACPI match
+table), registers no bus and binds by more than `driver_override`. A bus core,
+VFIO, and the virtual and test drivers are not one. A library, bus or driver core
+that can be a module goes too once everything that depends on, selects or implies
+it is off; a built-in option, and one nothing depends on (loop, tun, VFIO), stays
+as a feature. After
+`olddefconfig` nothing else may move: no symbol outside `drivers/` and `sound/`,
+no bound or named symbol, and nothing turned on. A named library that only unused
+drivers select keeps the smallest of them. `drivers show` and `drivers why` tell
+which. What depends on a dropped driver goes with it. The full
+answers stay in `lab/trees/ID/defconfig` and in the data directory, and `config`
+puts them back first, with what was set by hand in the trimmed `.config`, so each
+trim starts from them. Every rule reads the kernel's own Kconfig and Makefiles,
+afresh for each tree and version.
+
+`update` boots each build not yet compared, its own or one `kbuildlab build`
+made, on every scanned machine and compares what is bound with the scan. A device that lost its driver means the new kernel needs one
+the scan did not see: the tree is scanned again with every driver built and
+trimmed anew. A device still unbound then was broken by something other than the
+trim (a qemu option, a driver turned off by hand, the kernel): the stage fails
+and names it. What the kernel printed is held against the scan's boot of the same
+machine: a stack dump (WARN, BUG, oops, `dump_stack`) by the line that caused it, a
+panic, a virtio feature a driver refused, an IOMMU fault, a deprecation, and the
+taint the guest reports, named from the kernel's own table. What the scan's boot
+did not print is warned of, and BOOT shows `!`; what both printed is counted in one
+line. Each machine boots as `run` boots it, so what `PCIE_DEVICES`,
+`LAN_NICS` and `QEMU_ARGS` attach is scanned too, and so is the tree's own device
+tree; a device attached for one run only (`run --pcie-device igb`), or added to
+the device tree after the scan, needs its driver named or a new scan. U-Boot and
+the device trees need nothing for this: the firmware is built on its own, and the
+architecture's platform symbols, which build the boards' device trees, are never
+turned off. To keep a driver no guest
+binds, name it in `config-fragment` (`CONFIG_IGB=m`): one set by hand in the
+trimmed `.config` alone is turned off again, and `config` says so. `drivers all`
+builds every driver again.
+
+The indexes keep what they held before the trim. They read what a build compiles,
+so the compiles of the drivers the trim turns off are named by a dry run (`make -n`)
+of the full answers, in an objtree of its own in the data directory, over an overlay
+whose whiteouts hide the tree's own build: nothing is built from them, and the
+source is left as it is. clangd's database takes those compiles, so its background
+index holds those drivers as before; ctags, cscope and gtags show their files as
+they are (`KBL_DRIVERS_INDEX=0` leaves them out). The dry run is done again only
+when a Kconfig, Makefile or Kbuild file, `scripts/` or either `.config` changed,
+since nothing else decides those compiles.
+
 ### ctags, cscope and gtags
 
 None of the three evaluates `#if`, so run over the source as it is they index
@@ -179,7 +250,9 @@ every branch and every file the configuration never builds. `kbuildlab tags`
 instead hands them the tree **as its build compiled it**: each compile a `.cmd`
 file records is replayed with `-fdirectives-only -dD`, a line no unit compiled is
 blanked and a file no unit read is emptied (line numbers kept). The copies live in
-`$XDG_CACHE_HOME/kbuildlab/view/<tree>/`; podman overlays them on the tree so the
+`$XDG_CACHE_HOME/kbuildlab/view/<tree>/`. A driver the trim turned off (Device
+drivers) is not preprocessed: its files, and what its `#include` lines reach that no
+unit compiles, are shown as they are. podman overlays them on the tree so the
 kernel's own `make tags cscope gtags` run unchanged, and the finished indexes move
 into the tree. cscope and gtags stay incremental; ctags is merged into the old
 `tags`, or built afresh when that file was made in another directory (a moved
@@ -219,7 +292,8 @@ and also discards the tree's clangd cache.
 
 `kbuildlab tags` builds a fourth index, for clangd, so an editor is not left
 describing the previous build. It runs on the host (its input is the
-`.cmd` files kbuild wrote, and the clangd that reads it is the host's) and writes
+`.cmd` files kbuild wrote, with the dry run's compiles of the drivers the trim
+turned off, and the clangd that reads it is the host's) and writes
 nothing into the tree: the database lives in
 `$XDG_CACHE_HOME/kbuildlab/clangd/<tree>/`, and clangd is pointed there from
 `~/.config/clangd/config.yaml`.
@@ -577,13 +651,32 @@ echo ds1338 0x68 > /sys/bus/i2c/devices/i2c-2/new_device   # RTC
 no driver for, is the device to start with: a 1 MiB MMIO BAR, INTx or MSI, and a
 DMA engine between guest RAM and a 4 KiB buffer that honours the device's
 `dma_mask` (28 bits unless the spec sets one, e.g. `edu,dma_mask=0xffffffff`).
-With `IOMMU=1` (`run --iommu`) device DMA goes through intel-iommu on q35, SMMUv3
-on arm64 virt, or riscv-iommu-pci on a riscv64 virt with `aia=aplic-imsic`; a
-tree whose `.config` lacks the driver is refused with the symbol named (v4.6 has
-no SMMUv3 driver). The RISC-V IOMMU signals only through MSIs, so a machine
-without AIA's IMSIC is refused too; QEMU's platform IOMMU on a PLIC machine names
-a CPU as its MSI parent, and Linux never probes it. The riscv64 template is
-`virt,aia=aplic-imsic` on an RVA23 CPU (`rva23s64`) with `IOMMU=1`.
+The machine has an IOMMU by default (`IOMMU=1`, which every arch template
+states; `IOMMU=0` or `run --no-iommu` is the machine without it): intel-iommu on
+q35, SMMUv3 on arm64 virt, or riscv-iommu-pci on a riscv64 virt with
+`aia=aplic-imsic`. The arch presets build each driver in, and a tree whose
+`.config` lacks it is refused with the symbol named. Every PCI device's DMA goes
+through it, virtio's too: each virtio device is a modern one
+(`disable-legacy=on`), with `iommu_platform=on` wherever the kernel negotiates
+`VIRTIO_F_ACCESS_PLATFORM` (Linux 4.8 on; v4.6's reach memory around it). A
+device whose driver clears that flag goes without, or qemu would fail it: the
+balloon's, which hands the host guest-physical pages (read from
+`drivers/virtio/`). A
+tree's own device tree must describe the IOMMU too: `kbuildlab dt rebase` writes
+it again onto the machine once that has one. A kernel that reads
+no `iommu-map` (v4.6) finds a PCI device's SMMU through an `iommus` on its host
+bridge and takes the requester ID as the stream ID, so its tree says QEMU's map
+again so: `dt edit` writes that when it makes the source, and a run without it is
+refused (measured: the guest never reaches a login, its devices stopped at
+`C_BAD_STREAMID`). Two kernels translate for VFIO and iommufd only, not for their
+own DMA API: v4.6, whose SMMUv3 driver keeps a DMA domain in bypass, and riscv,
+where `IOMMU_DMA` is `ARM64 || X86 || S390`. `run` says which, from the kernel:
+`CONFIG_IOMMU_DMA`, the default domain, and an `of_xlate` in the IOMMU's driver,
+which a device tree needs to reach it (v4.6's SMMUv3 has none). The RISC-V IOMMU signals only through MSIs,
+so a machine without AIA's IMSIC is refused; QEMU's platform IOMMU on a PLIC
+machine names a CPU as its MSI parent, and Linux never probes it. The boards have
+no IOMMU. The riscv64 template is `virt,aia=aplic-imsic` on an RVA23 CPU
+(`rva23s64`).
 
 `EXT_MODULES` lists directories of out-of-tree modules. `kbuildlab build` builds
 each against the tree after the kernel, `build --ext-only` builds only them
@@ -591,7 +684,7 @@ against the last build, and both stage them with the tree's modules, so the
 guest's `modprobe` finds them after the next boot.
 
 ```sh
-kbuildlab set afce PCIE_DEVICES=edu IOMMU=1 EXT_MODULES=~/drivers/edu
+kbuildlab set afce PCIE_DEVICES=edu EXT_MODULES=~/drivers/edu
 kbuildlab build afce --ext-only && kbuildlab run afce --run
 ```
 
@@ -661,10 +754,13 @@ machine takes the size of its memory and the number of its CPUs from the tree:
 that machine, and holds the tree's own against it; while that tree is attached,
 `run` starts QEMU so. Whatever else the two state differently is hardware QEMU has
 no machine for, and is refused. A tree of its own adds to `/chosen`, `/aliases`
-and `/reserved-memory`, and makes memory reservations; it is refused where it sets
-aside memory the machine lacks or that is taken already (by another region, or by
-the kernel, the initramfs and the tree itself where the firmware loads them), or
-writes `/reserved-memory` in a form the kernel passes over.
+and `/reserved-memory`, and makes memory reservations; for a kernel that reads no
+`iommu-map` it may also say a PCI host's map again as the `iommus` that kernel
+reads (only a map one to one onto IOMMUs of one cell says the same). It is
+refused where it sets aside memory the machine lacks or that is taken already (by
+another region, or by the kernel, the initramfs and the tree itself where the
+firmware loads them), or writes `/reserved-memory` in a form the kernel passes
+over.
 
 Another number of CPUs is another machine throughout: QEMU numbers its phandles
 anew and describes its interrupt controller and CPU map otherwise, so a tree
@@ -739,7 +835,8 @@ throwaway copy; `run --reset-sysdisk` makes it again. A desktop or server x86_64
 replaces the primary NIC's device type, `LAN_NICS` adds NICs on one private segment
 inside the guest (XDP and RDMA between its own ports), `PCIE_DEVICES`, `IOMMU` and
 `EXT_MODULES` are the driver lab above, and `QEMU_ARGS` goes to qemu after
-kbuildlab's own arguments and before `-- ARGS`.
+kbuildlab's own arguments and before `-- ARGS`. `DRIVERS` is `guest` (the
+default) or `all`, the device drivers the tree builds (Device drivers).
 
 **Grammar.** `KEY`, optional blanks, `=`, optional blanks, the value; the first
 line for a key wins; a value that opens with `"` runs to the next `"`, any other
@@ -793,7 +890,7 @@ fails loudly instead.
 
 ### What it buys
 
-- **Debug information kept whole.** DWARF5, not reduced, split or compressed.
+- **Debug information kept whole.** DWARF5 with `-g3` macro definitions, not reduced, split or compressed.
   `CONFIG_DEBUG_INFO_REDUCED` adds `-fno-var-tracking`, the direct cause of
   `<optimized out>` on locals that were otherwise recoverable.
 - **Symbols kept whole.** `KALLSYMS_ALL`, no `STRIP_ASM_SYMS`, no
@@ -911,11 +1008,13 @@ into it is deliberate.
   generation identical to its gcc-9 unaided build.
 - `KCFLAGS` is appended after everything the kernel's Makefile set, so it wins —
   the way to undo a flag the kernel hard-codes without editing it; keep it to
-  debug-information flags. kbuildlab also adds a few off the Makefile itself:
-  `-fvar-tracking-assignments` to a kernel that turns it off (v4.6, so optimised
-  locals stay printable), `-fno-PIE` to one that never turns PIE off (whose arm64
-  modules otherwise fail to build), and the `make-cmd` `$(pound)` fix so a
-  make-4.2-era kernel builds incrementally under make 4.3+.
+  debug-information flags. kbuildlab also adds a few automatically: `-g3` when
+  `CONFIG_DEBUG_INFO=y` is set (unless `KCFLAGS` already sets another `-g*`
+  level, so gdb gets DWARF macro definitions), `-fvar-tracking-assignments` to a
+  kernel that turns it off (v4.6, so optimised locals stay printable), `-fno-PIE`
+  to one that never turns PIE off (whose arm64 modules otherwise fail to build),
+  and the `make-cmd` `$(pound)` fix so a make-4.2-era kernel builds incrementally
+  under make 4.3+.
 
 | tree | builds with | note |
 | --- | --- | --- |
@@ -963,10 +1062,12 @@ lib/registry.sh        trees, inspect, add, get/set/unset, edit, mv, rm, prune
                        (lib/treeinfo.py reads what they report)
 lib/build.sh           the build container and its toolchain; sync, config, build,
                        module staging (lib/softconfig.py applies the soft preset)
-lib/lab.sh             init and the lab/ records (lib/english.py tells which files
-                       are not in English)
+lib/lab.sh             init and the lab/ records
 lib/tags.sh            tags: ctags, cscope, gtags and the clangd index
 lib/update.sh          update
+lib/drivers.sh         drivers: what lib/drivers.py decides from Kconfig and the
+                       Makefiles, and lib/drvlive.py measures in a booted guest
+                       (lib/guestpty.py drives its console)
 lib/firmware.sh        firmware: the global one and a tree's own
 lib/dt.sh              dt (lib/fdt.py reads and writes blobs, lib/dtcap.py copies one
                        out of a guest's memory, lib/live.py reads a running kernel
@@ -980,6 +1081,7 @@ boards/                the real SoC machine models run --board boots, one file e
 presets/firmware/      the global firmware of each architecture, and its fragments
 completions/           the bash and zsh completions install.sh puts in place
 tests/                 tree.conf grammar, cli.py against the parsers, the tag view, build outputs,
+                       drivers.py against a made-up tree and the kernel's own kconfig,
                        fdt.py against fdtget and damaged blobs, the refusals of dt and
                        firmware, guest.py, which boots a tree and runs commands in it,
                        dt-guest.py, which holds a booted kernel's memory and CPUs to
