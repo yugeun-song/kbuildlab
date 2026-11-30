@@ -522,6 +522,7 @@ class Model:
                 self.unit_comp.setdefault(u, comp)
         self.hw_memo = {}
         self.cost_memo = {}
+        self.req_memo = {}
         self.users_memo = None
 
     def gated(self, sym):
@@ -553,6 +554,40 @@ class Model:
 
     def gates_anything(self, sym):
         return bool(self.kb.by_sym.get(sym) or self.kb.dirs_by_sym.get(sym) or self.kb.members_by_sym.get(sym))
+
+    def required_by_built(self, sym, deps):
+        """Whether any built C unit owned by deps asserts CONFIG_<sym> via
+        WARN_ON/BUG_ON/BUILD_BUG_ON(!IS_ENABLED(...))."""
+        key = (sym, tuple(sorted(deps)))
+        if key in self.req_memo:
+            return self.req_memo[key]
+        rx = re.compile(
+            rb"\b(?:WARN_ON|BUG_ON|BUILD_BUG_ON)\w*\s*\([^;\n]*!\s*IS_ENABLED\s*\(\s*CONFIG_"
+            + sym.encode("ascii")
+            + rb"\b"
+        )
+        found = False
+        seen = set()
+        for d in deps:
+            for c in self.gated(d):
+                for u in self.built_full[c]:
+                    if not u.endswith(".o") or u in seen:
+                        continue
+                    seen.add(u)
+                    path = os.path.join(self.src, u[:-2] + ".c")
+                    try:
+                        with open(path, "rb") as f:
+                            if rx.search(f.read()):
+                                found = True
+                                break
+                    except OSError:
+                        pass
+                if found:
+                    break
+            if found:
+                break
+        self.req_memo[key] = found
+        return found
 
     def submember_only(self, sym, accepted):
         if self.kb.by_sym.get(sym) or self.kb.dirs_by_sym.get(sym):
@@ -749,6 +784,10 @@ class Trim:
         if sym.deps & pending:
             return "wait"
         if not self.m.gates_anything(s) or T.on(s):
+            if not T.on(s) and not sym.prompted and sym.selected_by and sym.deps:
+                alive = [d for d in sym.deps if T.on(d)]
+                if alive and self.m.required_by_built(s, alive):
+                    return "invariant"
             return "ok"
         if self.m.submember_only(s, accepted):
             return "ok"
@@ -1195,16 +1234,23 @@ def console_trouble(path, names):
     return out
 
 
+COMM_PID = re.compile(r"^\S+\[\d+\]:")
+
+
+def trouble_key(kind, text):
+    return (kind, re.sub(r"\d+", "#", COMM_PID.sub("#[#]:", text)))
+
+
 def cmd_dmesg(a):
     names = taint_names(a.source)
     now = console_trouble(a.console, names)
     try:
-        before = {(k, re.sub(r"\d+", "#", t)) for k, t in console_trouble(a.scan, names)}
+        before = {trouble_key(k, t) for k, t in console_trouble(a.scan, names)}
     except OSError:
         before = set()
     new, old = {}, {}
     for kind, text in now:
-        to = old if (kind, re.sub(r"\d+", "#", text)) in before else new
+        to = old if trouble_key(kind, text) in before else new
         to[(kind, text)] = to.get((kind, text), 0) + 1
     with open(a.new + ".tmp", "w", encoding="utf-8") as f:
         f.writelines("%s: %s%s\n" % (k, t, " (%d times)" % n if n > 1 else "") for (k, t), n in new.items())
@@ -1228,6 +1274,7 @@ def cmd_dmesg(a):
 REASONS = {
     "outside": "keeps %s, which lies outside drivers/ and sound/",
     "keeps": "%s, which a guest binds or a preset names, needs it",
+    "invariant": "keeps %s, which a built subsystem requires",
     "enables": "turning it off would turn %s on",
     "unresolved": "%s moves with it and could not be judged",
 }
