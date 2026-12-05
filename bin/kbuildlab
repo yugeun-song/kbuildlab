@@ -48,8 +48,9 @@ usage() {
 ${KBL_B}kbuildlab${KBL_0} -- register, build, boot and debug Linux kernel trees
 
 ${KBL_Y}Trees (any directory, any time):${KBL_0}
-  ${KBL_C}kbuildlab trees${KBL_0} [-q|--json|--narrow]      every registered tree: kernel, commit,
-                                            build state, running guests, source;
+  ${KBL_C}kbuildlab trees${KBL_0} [-q|--json|--narrow]      every registered tree: name, kernel,
+                                            commit, .config hash, build state,
+                                            running guests, source;
                                             --narrow prints one block per tree
   ${KBL_C}kbuildlab inspect${KBL_0} TREE [--json|--format K]  everything known about one tree
   ${KBL_C}kbuildlab add${KBL_0} DIR [--arch A]              register a kernel source you already have
@@ -141,9 +142,10 @@ ${KBL_Y}Host:${KBL_0}
 ${KBL_D}ARCH is one of: arm64, riscv64, x86_64.
 Every tree is known by its ID: 16 hex digits drawn when it is registered, shown
 as the first 12 (more only if two trees share those).  TREE is an ID or a
-unique prefix of 4 or more digits, or a path inside a registered source (or the
-directory holding one); omitted, it is the tree the current directory belongs
-to, else the only one registered.  rm and mv take an ID only.
+unique prefix of 4 or more digits, the tree's NAME (tree.conf), or a path inside
+a registered source (or the directory holding one); omitted, it is the tree the
+current directory belongs to, else the only one registered.  rm and mv take an
+ID only.
 Tab completes commands, options, trees, keys and live guests' ports in bash, zsh
 and fish once install.sh has put the completions in place.${KBL_0}
 USAGE

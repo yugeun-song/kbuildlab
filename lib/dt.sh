@@ -35,7 +35,7 @@ _dt_need() { # _dt_need PROGRAM...
 
 _dt_is_tree() { # _dt_is_tree WORD
     [[ -d "$1" ]] && return 0
-    [[ ! -e "$1" && -n "$(kbl_trees_by_id "$1")" ]]
+    [[ ! -e "$1" && -n "$(kbl_trees_by_id "$1")$(kbl_trees_by_name "$1")" ]]
 }
 
 _dt_context() { # _dt_context TREE BOOT BOARD

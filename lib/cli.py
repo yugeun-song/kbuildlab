@@ -31,8 +31,8 @@ ARCH_DESC = {
     "x86_64": "64-bit x86 (amd64)",
 }
 TREE_NOTE = (
-    "TREE is a tree's ID or a unique prefix of 4 or more of its hex digits, or a path "
-    "inside its source; omitted, the current tree."
+    "TREE is a tree's ID or a unique prefix of 4 or more of its hex digits, its NAME, "
+    "or a path inside its source; omitted, the current tree."
 )
 ID_NOTE = "TREE is a tree's ID or a unique prefix of it; a path is not accepted here."
 FW_ACTIONS = ("show", "update", "build", "check", "own", "global")
@@ -156,7 +156,7 @@ class Cmd:
 COMMANDS = [
     Cmd(
         "trees",
-        "every registered tree: kernel, commit, build state, guests, source",
+        "every registered tree: name, kernel, commit, .config hash, build state, guests, source",
         "[ls] [-q|--json|--narrow]",
         aliases=["ls"],
         opts=[
@@ -779,17 +779,16 @@ def _values(kind, pos, cur):
         for t in every:
             b = treeinfo.basic(t, every)
             g = live.get(os.path.realpath(b["config"]))
-            _emit(
-                "tree",
-                b["label"],
-                "%s %s %s%s"
-                % (
-                    b["arch"] or "?",
-                    b["ref"] or "",
-                    b["src"] or "",
-                    ("  %d guest%s" % (g, "s" if g > 1 else "")) if g else "",
-                ),
+            desc = "%s %s %s%s" % (
+                b["arch"] or "?",
+                b["ref"] or "",
+                b["src"] or "",
+                ("  %d guest%s" % (g, "s" if g > 1 else "")) if g else "",
             )
+            named = b["name"] if treeinfo.valid_name(b["name"]) else None
+            _emit("tree", b["label"], ("%s  " % named if named else "") + desc)
+            if kind == "tree" and named:
+                _emit("tree", named, "%s  %s" % (b["label"], desc))
         if kind == "tree" and (cur.startswith(("/", ".", "~")) or not every):
             print("@dirs")
     elif kind == "dir":

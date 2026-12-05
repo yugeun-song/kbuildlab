@@ -8,12 +8,14 @@ fact of the tree or of the host, so it is looked up rather than remembered.
     treeinfo.py inspect ID [--json] [--format KEY]
 
 A tree is named by its ID, the 16 hex digits of its registry directory, shown
-as its first 12 or as many more as it takes to differ from every other tree.
+as its first 12 or as many more as it takes to differ from every other tree,
+or by its NAME from tree.conf (lib/common.sh's kbl_valid_name).
 
 The registry, data and state directories come from the environment kbuildlab
 sets (KBL_TREES, KBL_DATA_HOME, KBL_STATE_DIR)."""
 
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -30,6 +32,9 @@ DATA = os.environ.get("KBL_DATA_HOME") or os.path.join(
 STATE = os.environ.get("KBL_STATE_DIR") or "/dev/shm"
 
 ARCHES = {"arm64": "arm64", "aarch64": "arm64", "riscv64": "riscv64", "x86_64": "x86_64"}
+NAME_MAX = 32
+NAME_RE = re.compile(r"[A-Za-z0-9._+][A-Za-z0-9._+-]*")
+ID_LIKE = re.compile(r"[0-9a-fA-F]{4,16}")
 
 
 def _tty():
@@ -99,11 +104,19 @@ def label(tid, every=None):
     return tid[:n]
 
 
+def valid_name(name):
+    """kbl_valid_name (lib/common.sh): what NAME may be."""
+    return bool(name) and len(name) <= NAME_MAX and bool(NAME_RE.fullmatch(name)) and not ID_LIKE.fullmatch(name)
+
+
 def resolve(word):
     w = word.lower()
-    if not re.fullmatch(r"[0-9a-f]{4,16}", w):
+    if re.fullmatch(r"[0-9a-f]{4,16}", w):
+        hits = [t for t in ids() if t.startswith(w)]
+        return hits[0] if len(hits) == 1 else None
+    if not valid_name(word):
         return None
-    hits = [t for t in ids() if t.startswith(w)]
+    hits = [t for t in ids() if conf_get(os.path.join(TREES, t), "NAME") == word]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -135,6 +148,15 @@ def _read(path):
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             return f.read().strip()
+    except OSError:
+        return None
+
+
+def config_hash(cfg):
+    """SHA-256 of a .config, or None when there is none."""
+    try:
+        with open(cfg, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return None
 
@@ -222,6 +244,7 @@ def basic(tid, every=None):
     return {
         "id": tid,
         "label": label(tid, every),
+        "name": conf_get(tdir, "NAME") or None,
         "config": tdir,
         "data": os.path.join(DATA, "trees", tid),
         "src": norm_src(raw),
@@ -251,6 +274,10 @@ def info(tid, live=None, deep=False, every=None, describe=True):
         d["problems"].append("SRC is not a kernel source: " + src)
     if arch not in ("arm64", "riscv64", "x86_64"):
         d["problems"].append("ARCH is %r" % arch)
+    if d["name"] is not None and not valid_name(d["name"]):
+        d["problems"].append(
+            "NAME %r is not a name (kbuildlab set %s NAME=... says what one is)" % (d["name"], d["label"])
+        )
     d["version"] = makefile_version(src) if is_src else None
     d["release"] = _read(os.path.join(src, "include/config/kernel.release")) if is_src else None
     git = is_src and os.path.exists(os.path.join(src, ".git"))
@@ -264,6 +291,7 @@ def info(tid, live=None, deep=False, every=None, describe=True):
     except OSError:
         d["built"] = None
     d["config_present"] = bool(is_src and os.path.isfile(os.path.join(src, ".config")))
+    d["config_hash"] = config_hash(os.path.join(src, ".config")) if is_src else None
     d["compiler"] = _config_value(os.path.join(src, ".config"), "CONFIG_CC_VERSION_TEXT") if is_src else None
     live = guests() if live is None else live
     d["guests"] = live.get(os.path.realpath(tdir), [])
@@ -301,6 +329,7 @@ def cmd_list(args):
     full = "--json" in args
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(16, len(rows)))) as pool:
         infos = list(pool.map(lambda t: info(t, live, every=rows, describe=full), rows))
+    _shared_names(infos)
     if "--json" in args:
         json.dump(infos, sys.stdout, indent=1)
         print()
@@ -311,7 +340,7 @@ def cmd_list(args):
     if "--narrow" in args:
         _list_blocks(infos)
         return 0
-    head = ["ID", "ARCH", "KERNEL", "REF", "COMMIT", "BUILT", "GUESTS", "SOURCE"]
+    head = ["ID", "NAME", "ARCH", "KERNEL", "REF", "COMMIT", "CONFIG", "BUILT", "GUESTS", "SOURCE"]
     table: list[list[str]] = []
     flagged: list[bool] = []
     for d in infos:
@@ -319,10 +348,12 @@ def cmd_list(args):
         table.append(
             [
                 d["label"],
+                d["name"] or "-",
                 d["arch"] or "?",
                 d["release"] or d["version"] or "-",
                 d["ref"] or "-",
                 (d["commit"] or "-")[:12],
+                (d["config_hash"] or "-")[:12],
                 _age(d["built"]),
                 str(len(d["guests"])) if d["guests"] else "-",
                 d["src"] or "-",
@@ -337,16 +368,29 @@ def cmd_list(args):
             cell = v.ljust(width[i]) if i < len(width) else v
             if i == 0:
                 cell = c("1;31" if bad else "1", cell)
-            elif i == 5:
+            elif i == 7:
                 cell = c("2", cell) if v == "-" else c("32", cell)
-            elif i == 6 and v != "-":
+            elif i == 8 and v != "-":
                 cell = c("33", cell)
-            elif i == 4:
+            elif i in (5, 6):
                 cell = c("36", cell)
             cells.append(cell)
         print("  ".join(cells))
     _problems(infos)
     return 0
+
+
+def _shared_names(infos):
+    """A NAME that several trees state names none of them."""
+    by_name = {}
+    for d in infos:
+        if d["name"]:
+            by_name.setdefault(d["name"], []).append(d)
+    for name, ds in by_name.items():
+        if len(ds) > 1:
+            for d in ds:
+                others = ", ".join(o["label"] for o in ds if o is not d)
+                d["problems"].append("NAME %s is also the NAME of %s" % (name, others))
 
 
 def _problems(infos):
@@ -366,7 +410,12 @@ def _list_blocks(infos):
     for d in infos:
         print(
             "  ".join(
-                [c("1;31" if d["problems"] else "1", d["label"]), d["arch"] or "?", d["release"] or d["version"] or "-"]
+                [
+                    c("1;31" if d["problems"] else "1", d["label"]),
+                    d["name"] or "-",
+                    d["arch"] or "?",
+                    d["release"] or d["version"] or "-",
+                ]
             )
         )
         built = c("32", d["built"]) if d["built"] else c("2", "-")
@@ -375,6 +424,7 @@ def _list_blocks(infos):
         head = ([c("36", d["commit"][:12])] if d["commit"] else []) + ([d["ref"]] if d["ref"] else [])
         rows = [
             ("commit", "  ".join(head) or "-"),
+            ("config", c("36", d["config_hash"][:12]) if d["config_hash"] else "-"),
             ("built", built),
             ("source", _home(d["src"]) or "-"),
         ]
@@ -410,6 +460,11 @@ def cmd_inspect(args):
         print(v if not isinstance(v, (dict, list)) else json.dumps(v))
         return 0
     d = info(tid, deep=True)
+    if d["name"]:
+        every = ids()
+        twins = [label(t, every) for t in every if t != tid and conf_get(os.path.join(TREES, t), "NAME") == d["name"]]
+        if twins:
+            d["problems"].append("NAME %s is also the NAME of %s" % (d["name"], ", ".join(twins)))
     if "--json" in args:
         json.dump(d, sys.stdout, indent=1)
         print()
@@ -435,6 +490,7 @@ def cmd_inspect(args):
         dtext = "guest  not scanned yet, so every driver is built (kbuildlab drivers scan)"
     rows = [
         ("id", d["id"]),
+        ("name", d["name"] or "-  (kbuildlab set %s NAME=...)" % d["label"]),
         ("kernel", "%s%s" % (d["version"] or "-", ("  release " + d["release"]) if d["release"] else "")),
         ("arch", d["arch"] or "-"),
         ("source", d["src"] or "-"),
@@ -444,6 +500,7 @@ def cmd_inspect(args):
             "%s (%s)%s" % (d["ref"] or "-", d["upstream"], ("  origin " + d["origin"]) if d.get("origin") else ""),
         ),
         ("built", "%s%s" % (d["built"] or "no vmlinux", ("  " + d["compiler"]) if d["compiler"] else "")),
+        (".config", "sha256 %s" % d["config_hash"] if d["config_hash"] else "none"),
         ("drivers", dtext),
         ("boot", "%s  gdb :%s  qmp :%s" % (d["boot"], d["gdb_port"] or "-", d["qmp_port"] or "-")),
         ("config", d["config"] + "/tree.conf"),

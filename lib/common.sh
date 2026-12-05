@@ -428,6 +428,25 @@ kbl_trees_by_id() { # kbl_trees_by_id PREFIX
     return 0
 }
 
+# A tree's NAME (tree.conf) tells trees of one kernel version apart in `trees`
+# and names the tree wherever an ID does.  It is up to 32 letters, digits, '.',
+# '_', '+' or '-', not starting with '-' and not 4 to 16 hex digits, which would
+# read as an ID prefix.  kmx accepts every such name.
+KBL_NAME_MAX=32
+kbl_valid_name() { # kbl_valid_name NAME
+    local n="$1"
+    ((${#n} >= 1 && ${#n} <= KBL_NAME_MAX)) || return 1
+    [[ "$n" =~ ^[A-Za-z0-9._+][A-Za-z0-9._+-]*$ ]] || return 1
+    ! [[ "$n" =~ ^[0-9a-fA-F]{4,16}$ ]]
+}
+
+kbl_trees_by_name() { # kbl_trees_by_name NAME
+    local t
+    kbl_valid_name "$1" || return 0
+    for t in $(kbl_trees); do [[ "$(kbl_tree_get "$KBL_TREES/$t" NAME)" == "$1" ]] && printf '%s\n' "$t"; done
+    return 0
+}
+
 # SRC as one absolute path: a leading ~ expanded, then symlinks, . and ..
 # resolved whether or not it exists yet.  Nothing and status 1 when it is empty
 # or relative.  Every reader of SRC goes through here, so none can disagree.
@@ -476,23 +495,26 @@ _kbl_no_tree() {
 }
 
 # Resolve what the user named to a tree: an ID or a unique prefix of one (4 or
-# more hex digits), a path inside a registered source (or the registry directory
-# itself, or the directory holding exactly one source), or, given nothing, the
-# tree the current directory belongs to and then the only tree there is.  A word
-# that is an existing path is read as the path.  Prints the registry directory.
+# more hex digits), its NAME, a path inside a registered source (or the registry
+# directory itself, or the directory holding exactly one source), or, given
+# nothing, the tree the current directory belongs to and then the only tree there
+# is.  A word that is an existing path is read as the path.  Prints the registry
+# directory.
 kbl_tree() {
     local want="${1:-}" t n
     local -a all=() hits=()
     if [[ -n "$want" ]]; then
         if [[ ! -e "$want" ]]; then
             mapfile -t hits < <(kbl_trees_by_id "$want")
+            [[ ${#hits[@]} -gt 1 ]] && die "the ID prefix '$want' matches several trees: $(_kbl_labels "${hits[@]}")"
+            [[ ${#hits[@]} -eq 0 ]] && mapfile -t hits < <(kbl_trees_by_name "$want")
             case ${#hits[@]} in
                 1)
                     printf '%s\n' "$KBL_TREES/${hits[0]}"
                     return 0
                     ;;
-                0) _kbl_no_tree "'$want' is neither the ID of a registered tree nor a path" ;;
-                *) die "the ID prefix '$want' matches several trees: $(_kbl_labels "${hits[@]}")" ;;
+                0) _kbl_no_tree "'$want' is neither the ID or NAME of a registered tree nor a path" ;;
+                *) die "the NAME '$want' belongs to several trees: $(_kbl_labels "${hits[@]}"); give one's ID" ;;
             esac
         fi
         t="$(readlink -f -- "$want")"

@@ -113,7 +113,8 @@ _part_inputs() { # _part_inputs TREE tags|clangd|kmx
             "${KBL_CLANGD_WARM:-1}" "${KBL_DRIVERS_INDEX:-1}" ;;
         kmx)
             k="$(command -v kmx 2>/dev/null)"
-            printf 'kmx %s %s\n' "${KBL_KMX:-1}" "${k:+$(stat -L -c '%s %Y' "$k" 2>/dev/null)}"
+            printf 'kmx %s %s name %s\n' "${KBL_KMX:-1}" "${k:+$(stat -L -c '%s %Y' "$k" 2>/dev/null)}" \
+                "$(kbl_tree_get "$1" NAME)"
             ;;
     esac
 }
@@ -160,7 +161,29 @@ _kmx_index() { # _kmx_index TREE
             }
     fi
     [[ -n "$line" ]] && say "kmx          $line"
+    _kmx_name "$tree"
     return 0
+}
+
+# Give the tree's kmx index the tree's NAME, so `kmx ls` tells trees of one
+# kernel version apart as `kbuildlab trees` does.  A tree kmx has not indexed
+# gets it when `tags` indexes it.
+_kmx_name() { # _kmx_name TREE
+    local tree="$1" src name
+    [[ "${KBL_KMX:-1}" == 0 ]] && return 0
+    command -v kmx >/dev/null 2>&1 || return 0
+    src="$(kbl_tree_src "$tree")" || return 0
+    kmx inspect "$src" >/dev/null 2>&1 || return 0
+    name="$(kbl_tree_get "$tree" NAME)"
+    if [[ "$(kmx --help 2>/dev/null)" != *$'\n  name '* ]]; then
+        [[ -n "$name" ]] && warn "kmx does not know names yet, so kmx ls does not show NAME=$name (update kmx)"
+        return 0
+    fi
+    if [[ -n "$name" ]]; then
+        kmx name "$src" "$name" || warn "kmx did not take NAME=$name (above)"
+    else
+        kmx name "$src" --clear || warn "kmx kept its name for $(kbl_tree_label "$tree") (above)"
+    fi
 }
 
 # Every index holds what the image's compiler and tools answered, under keys that

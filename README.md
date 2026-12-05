@@ -122,20 +122,30 @@ records stay out of the kernel source; only what the kernel's `make` writes ther
 Both follow `XDG_CONFIG_HOME` and `XDG_DATA_HOME`. Every command reads `tree.conf`
 afresh, so an edit applies to the next command.
 
-A tree has no name. It is known by its ID: 16 hex digits read from `/dev/urandom`
+A tree is known by its ID: 16 hex digits read from `/dev/urandom`
 when it is registered, drawn again if a registered tree, a data directory or a
 lab record already uses them, and never changed after, so moving the source keeps
 it. The ID is shown as its first 12 digits, or as many more as it takes to differ
 from every other tree's. `TREE` is an ID or any unique prefix of it with 4 or more
-digits, or any path inside its source (or the directory holding it); omitted, it
-is the tree the current directory belongs to, else the only one. A word that is
-an existing path is read as the path, and an ambiguous prefix is an error. `rm`
-and `mv` take an ID only, never a path. `init` takes the directory the source is
+digits, the tree's `NAME`, or any path inside its source (or the directory holding
+it); omitted, it is the tree the current directory belongs to, else the only one.
+A word that is an existing path is read as the path, and an ambiguous prefix is an
+error. `rm` and `mv` take an ID only, never a path or a name.
+
+Trees of one kernel version, even of one commit, differ in what they are
+configured as. `kbuildlab set TREE NAME=defconfig` gives a tree a name that says
+how: up to 32 letters, digits, `.`, `_`, `+` or `-`, not starting with `-` and not
+4 to 16 hex digits (that would read as an ID), and one tree's at a time. `trees`
+shows it in `NAME` and the SHA-256 of the tree's `.config` in `CONFIG`, so two
+trees whose configurations differ never look alike; `trees` and `inspect` flag a
+name that several trees state (by an edit by hand) or that is no name. When kmx
+has indexed the tree, `set` and `unset` hand the name to kmx too, and `tags`
+does once it indexes the tree, so `kmx ls` shows the same `NAME`. `init` takes the directory the source is
 cloned into, and the directory name is only a path: two trees may use the same
 one in different places.
 
 ```
-kbuildlab trees [-q|--json|--narrow]        ID ARCH KERNEL REF COMMIT BUILT GUESTS SOURCE
+kbuildlab trees [-q|--json|--narrow]        ID NAME ARCH KERNEL REF COMMIT CONFIG BUILT GUESTS SOURCE
 kbuildlab inspect TREE [--json|--format KEY]
 kbuildlab add DIR [--arch A]                register a source you have (arch from .config)
 kbuildlab get|set|unset TREE KEY...         read or write tree.conf keys; edit opens it
@@ -385,8 +395,9 @@ touches; `regions --fresh` asks clangd again regardless.
 
 With [kmx](https://github.com/yugeun-song/linux-kernel-macro-extractor) on the
 PATH, `tags` also runs `kmx <src> index`: its macro index and the C types from the
-DWARF of `vmlinux` and the modules, kept in kmx's data directory. `KBL_KMX=0`
-skips it; `KBL_KMX_JOBS=N` caps its threads.
+DWARF of `vmlinux` and the modules, kept in kmx's data directory, and then
+`kmx name` gives the index the tree's `NAME`. `KBL_KMX=0` skips it;
+`KBL_KMX_JOBS=N` caps its threads.
 
 ## run and attach
 
@@ -796,7 +807,8 @@ QEMU's `virt` makes them only as NUMA nodes.
 ## The tree.conf
 
 `init` and `add` write it from `templates/`. It states what the tree is (`ARCH`,
-`VERSION`, `UPSTREAM`, and `SRC`, the absolute path of the kernel source)
+`VERSION`, `UPSTREAM`, `SRC`, the absolute path of the kernel source, and `NAME`,
+which tells it from trees of the same version; Trees)
 and the facts the commands consume: `QEMU_BIN`, `MACHINE`, `CPU`, `CONSOLE`,
 `KERNEL_IMAGE_REL`, `GDB_PORT`, `QMP_PORT`, and where they apply `BOOT`, `INITRD`,
 `PERSIST`, `EMULATE`, `CPU_PAGING`, the firmware paths (`BOOTDISK`,

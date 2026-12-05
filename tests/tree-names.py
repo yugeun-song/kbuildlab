@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Hold a tree's NAME to what README.md ("Trees") says: two trees of one kernel
+version and commit differ in `trees` by NAME and by the hash of their .config,
+a NAME names its tree wherever an ID does (never for rm and mv), and a NAME
+that is no name or that two trees share is refused or flagged.  Runs against a
+registry of its own in a temporary directory, with kmx off; nothing is built,
+booted or fetched."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+here = os.path.dirname(os.path.abspath(__file__))
+repo = os.path.dirname(here)
+KBL = os.path.join(repo, "bin", "kbuildlab")
+SHELL_ERROR = re.compile(
+    r"unbound variable|syntax error|command not found|bad substitution|"
+    r"ambiguous redirect|integer expression|Traceback"
+)
+A, B, C = "a" * 16, "b" * 16, "c" * 16
+
+failed = 0
+checked = 0
+
+
+def run(env, *args):
+    r = subprocess.run([KBL, *args], env=env, capture_output=True, text=True, timeout=120)
+    return r.returncode, re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", r.stdout + r.stderr)
+
+
+def expect(env, args, status, *words, absent=()):
+    global failed, checked
+    checked += 1
+    rc, out = run(env, *args)
+    why = []
+    if (rc == 0) != (status == 0):
+        why.append("status %d" % rc)
+    why += ["no %r" % w for w in words if w not in out]
+    why += ["%r" % w for w in absent if w in out]
+    m = SHELL_ERROR.search(out)
+    if m:
+        why.append("a shell error (%s)" % m.group(0))
+    if why:
+        failed += 1
+        print(
+            "FAIL kbuildlab %s: %s\n     %s"
+            % (" ".join(args), ", ".join(why), out.strip().replace("\n", "\n     ")[:800])
+        )
+    return out
+
+
+def tree(root, tid, config):
+    """A registered arm64 tree whose source looks like kernel 7.4.0-rc5 with this .config."""
+    d = os.path.join(root, "config", "kbuildlab", "trees", tid)
+    src = os.path.join(root, "src", tid)
+    os.makedirs(d)
+    os.makedirs(os.path.join(src, "arch"))
+    with open(os.path.join(src, "Makefile"), "w") as f:
+        f.write("VERSION = 7\nPATCHLEVEL = 4\nSUBLEVEL = 0\nEXTRAVERSION = -rc5\n")
+    with open(os.path.join(src, ".config"), "w") as f:
+        f.write(config)
+    with open(os.path.join(d, "tree.conf"), "w") as f:
+        f.write("ARCH=arm64\nSRC=%s\nVERSION=master\nUPSTREAM=mainline\n" % src)
+    return d
+
+
+def row(listing, label):
+    for line in listing.splitlines():
+        if line.startswith(label):
+            return line.split()
+    return []
+
+
+def check(what, ok, detail=""):
+    global failed, checked
+    checked += 1
+    if not ok:
+        failed += 1
+        print("FAIL %s%s" % (what, ("\n     " + detail.replace("\n", "\n     ")) if detail else ""))
+
+
+def main():
+    with tempfile.TemporaryDirectory() as root:
+        env = dict(
+            os.environ,
+            XDG_CONFIG_HOME=os.path.join(root, "config"),
+            XDG_DATA_HOME=os.path.join(root, "data"),
+            KBL_STATE_DIR=root,
+            KBL_LAB=os.path.join(root, "lab"),
+            KBL_KMX="0",
+            KMX_HOME=os.path.join(root, "kmx"),
+            NO_COLOR="1",
+            COLUMNS="250",
+            EDITOR="",
+            VISUAL="",
+        )
+        env.pop("KBL_WORKSPACE", None)
+        tree(root, A, "CONFIG_ARM64_VA_BITS_39=y\n")
+        tree(root, B, "CONFIG_ARM64_VA_BITS_52=y\n")
+        c = tree(root, C, "CONFIG_ARM64_VA_BITS_39=y\n")
+
+        listing = expect(env, ["trees"], 0, "NAME", "CONFIG")
+        a, b, cc = row(listing, A[:12]), row(listing, B[:12]), row(listing, C[:12])
+        head = listing.splitlines()[0].split()
+        check("trees header", head[:7] == ["ID", "NAME", "ARCH", "KERNEL", "REF", "COMMIT", "CONFIG"], listing)
+        check("unnamed trees show '-'", a[1:2] == ["-"] and b[1:2] == ["-"], listing)
+        check("one kernel version", a[3:4] == b[3:4] == ["7.4.0-rc5"], listing)
+        check("different .config, different CONFIG", a[6:7] != b[6:7], listing)
+        check("same .config, same CONFIG", a[6:7] == cc[6:7], listing)
+
+        expect(env, ["set", A, "NAME=preset"], 0, "NAME=preset")
+        expect(env, ["set", B, "NAME=defconfig"], 0, "NAME=defconfig")
+        expect(env, ["set", A, "NAME=preset"], 0, "NAME=preset")
+        expect(env, ["set", C, "NAME=preset"], 1, "already belongs to " + A[:12])
+        for bad in ("a b", "-dash", "deadbeef", "0123", "x" * 33, "", "ab/c"):
+            expect(env, ["set", C, "NAME=" + bad], 1, "is not a name")
+        expect(env, ["set", C, "NAME=fade"], 1, "is not a name")
+        expect(env, ["set", C, "NAME=" + "x" * 32], 0)
+        expect(env, ["unset", C, "NAME"], 0, "NAME unset")
+
+        listing = expect(env, ["trees"], 0, "preset", "defconfig")
+        check("names in their column", row(listing, A[:12])[1:2] == ["preset"], listing)
+        check("names in their column", row(listing, B[:12])[1:2] == ["defconfig"], listing)
+        expect(env, ["trees", "--narrow"], 0, "preset", "├─ config", absent=("Traceback",))
+
+        expect(env, ["inspect", "defconfig"], 0, B, "name", "defconfig", ".config", "sha256")
+        expect(env, ["inspect", "preset", "--format", "id"], 0, A)
+        expect(env, ["get", "defconfig", "ARCH"], 0, "arm64")
+        expect(env, ["get", "nosuchname", "ARCH"], 1, "neither the ID or NAME of a registered tree nor a path")
+        expect(env, ["rm", "defconfig"], 1, "is not the ID of a registered tree")
+
+        rc, out = run(env, "trees", "--json")
+        data = json.loads(out) if rc == 0 else []
+        by_id = {d["id"]: d for d in data}
+        check(
+            "trees --json names and hashes",
+            by_id.get(B, {}).get("name") == "defconfig" and len(by_id.get(B, {}).get("config_hash") or "") == 64,
+            out[:400],
+        )
+
+        with open(os.path.join(c, "tree.conf"), "a") as f:
+            f.write("NAME=preset\n")
+        expect(env, ["trees"], 0, "NAME preset is also the NAME of " + A[:12])
+        expect(env, ["inspect", A], 0, "NAME preset is also the NAME of " + C[:12])
+        expect(env, ["get", "preset", "ARCH"], 1, "belongs to several trees")
+        with open(os.path.join(c, "tree.conf")) as f:
+            conf = f.read()
+        with open(os.path.join(c, "tree.conf"), "w") as f:
+            f.write(conf.replace("NAME=preset\n", "NAME=a b\n"))
+        expect(env, ["trees"], 0, "is not a name")
+
+    print("tree-names: %d checks, %d failed" % (checked, failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

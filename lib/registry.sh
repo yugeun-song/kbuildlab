@@ -350,8 +350,19 @@ cmd_set() {
         if [[ "$k" == SRC ]]; then
             v="$(kbl_norm_src "$v")" || die "set: SRC is an absolute path (or ~/...), not '${kv#*=}'"
         fi
+        [[ "$k" == NAME ]] && _kbl_check_name "$tree" "$v"
         _kbl_conf_set "$tree/tree.conf" "$k" "$v"
         ok "$(kbl_tree_label "$tree") $k=$v"
+        [[ "$k" == NAME ]] && _kmx_name "$tree"
+    done
+}
+
+_kbl_check_name() { # _kbl_check_name TREE NAME
+    local t
+    kbl_valid_name "$2" || die "set: NAME '$2' is not a name: use 1 to $KBL_NAME_MAX letters, digits, '.', '_', '+' or '-',
+       not starting with '-' and not 4 to 16 hex digits, which would read as an ID"
+    for t in $(kbl_trees_by_name "$2"); do
+        [[ "$t" == "$(basename "$1")" ]] || die "set: NAME '$2' already belongs to $(kbl_tree_label "$KBL_TREES/$t")"
     done
 }
 
@@ -365,6 +376,7 @@ cmd_unset() {
         [[ "$k" == SRC || "$k" == ARCH ]] && die "unset: a tree cannot be without $k"
         _kbl_conf_unset "$tree/tree.conf" "$k"
         ok "$(kbl_tree_label "$tree") $k unset"
+        [[ "$k" == NAME ]] && _kmx_name "$tree"
     done
 }
 

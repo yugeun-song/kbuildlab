@@ -155,7 +155,7 @@ def main():
         expect(env, ["firmware", "own", ARM, RISCV], 1, "one tree at a time")
         expect(env, ["firmware", "global", "--all"], 1, "one tree at a time")
         expect(env, ["firmware", "check", ARM, "--fresh"], 1, "--fresh belongs to firmware build")
-        expect(env, ["firmware", "check", "ffff"], 1, "neither the ID of a registered tree nor a path")
+        expect(env, ["firmware", "check", "ffff"], 1, "neither the ID or NAME of a registered tree nor a path")
         expect(env, ["firmware", X86], 1, "no global firmware for x86_64")
         expect(env, ["firmware", OLD], 1, "states UBOOT, which is no longer read")
         expect(env, ["firmware", "check", OLD], 1, "states UBOOT, which is no longer read")
