@@ -216,6 +216,28 @@ cmd_add() {
     say "config       $tree/tree.conf"
 }
 
+# Delete what kbuildlab made from a tree's source outside the source: the clangd
+# database and its block in clangd's config, the tag view and the kmx index.
+_kbl_drop_indexes() { # _kbl_drop_indexes ID SRC
+    local id="$1" src="$2" cache="${XDG_CACHE_HOME:-$HOME/.cache}/kbuildlab" rc=0
+    python3 "${KBL_REPO}/lib/index/clangd.py" drop "$id" >/dev/null 2>&1 || true
+    [[ -d "$cache/view/$id" ]] && chmod -R u+rwX -- "$cache/view/$id" 2>/dev/null
+    rm -rf -- "$cache/clangd/$id" "$cache/view/$id" || rc=1
+    _kmx_drop "$src" || rc=1
+    return $rc
+}
+
+# Delete the directory that held a deleted source when it is empty and inside
+# the workspace.  A clone into <workspace>/<name>/kernel creates <name>/.
+_kbl_rmdir_parent() { # _kbl_rmdir_parent SRC
+    local parent ws
+    parent="$(dirname "$1")"
+    ws="$(kbl_workspace)" || return 0
+    [[ "$parent" == "$ws"/* ]] || return 0
+    rmdir -- "$parent" 2>/dev/null && ok "deleted the empty $parent"
+    return 0
+}
+
 cmd_rm() {
     local want="" purge=0 yes=0
     while [[ $# -gt 0 ]]; do
@@ -260,11 +282,20 @@ cmd_rm() {
     fi
     rm -rf -- "$tree" || die "rm: cannot remove $tree"
     ok "unregistered $label"
-    local cache="${XDG_CACHE_HOME:-$HOME/.cache}/kbuildlab"
+    # The lab record is what `init --restore` brings a tree back from.
+    if [[ -d "$KBL_LAB/trees/$id" ]]; then
+        if rm -rf -- "$KBL_LAB/trees/$id"; then
+            ok "deleted its lab record $KBL_LAB/trees/$id"
+        else
+            bad "could not delete its lab record $KBL_LAB/trees/$id"
+            rc=1
+        fi
+    fi
     if [[ $purge -eq 1 ]]; then
-        python3 "${KBL_REPO}/lib/index/clangd.py" drop "$id" >/dev/null 2>&1 || true
-        [[ -d "$cache/view/$id" ]] && chmod -R u+rwX -- "$cache/view/$id" 2>/dev/null
-        if rm -rf -- "$data" "$cache/clangd/$id" "$cache/view/$id"; then
+        local left=0
+        rm -rf -- "$data" || left=1
+        _kbl_drop_indexes "$id" "$src" || left=1
+        if [[ $left -eq 0 ]]; then
             ok "deleted its data and indexes"
         else
             bad "could not delete all of $data and its indexes"
@@ -272,6 +303,7 @@ cmd_rm() {
         fi
         if rm -rf -- "$src"; then
             ok "deleted $src"
+            _kbl_rmdir_parent "$src"
         else
             bad "could not delete all of $src"
             rc=1
@@ -391,7 +423,8 @@ cmd_edit() {
 
 # A tree is gone when its source is, the directory that held the source is
 # still there (a drive that is not mounted is not a deleted source), and it was
-# built or run here before (a tree `init` registered is not cloned yet).  A data
+# built or run here before (a tree `init` registered is not cloned yet).  Its
+# indexes go with it, and its lab record stays for `init --restore`.  A data
 # directory no tree owns is deleted, except one holding a persistent disk.
 cmd_prune() {
     local yes=0 t s raw d n=0
@@ -432,10 +465,14 @@ cmd_prune() {
     for t in "${gone[@]+"${gone[@]}"}"; do
         local l
         l="$(kbl_tree_label "$KBL_TREES/$t")"
-        bad "$l: its source $(kbl_norm_src "$(kbl_tree_get "$KBL_TREES/$t" SRC)") is gone"
+        s="$(kbl_norm_src "$(kbl_tree_get "$KBL_TREES/$t" SRC)")"
+        bad "$l: its source $s is gone"
         if _kbl_confirm "$yes" "unregister $l?"; then
             rm -rf -- "${KBL_TREES:?}/$t"
             ok "unregistered $l"
+            _kbl_drop_indexes "$t" "$s" || bad "could not delete all of the indexes of $l"
+            [[ -d "$KBL_LAB/trees/$t" ]] \
+                && say "kept         its lab record $KBL_LAB/trees/$t: kbuildlab init --restore $t brings the tree back"
             n=$((n + 1))
         fi
     done

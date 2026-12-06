@@ -186,6 +186,19 @@ _kmx_name() { # _kmx_name TREE
     fi
 }
 
+# Delete the kmx index that `tags` made of a source.  A source kmx has not
+# indexed is not an error.
+_kmx_drop() { # _kmx_drop SRC
+    local src="$1"
+    [[ "${KBL_KMX:-1}" == 0 ]] && return 0
+    command -v kmx >/dev/null 2>&1 || return 0
+    kmx inspect "$src" >/dev/null 2>&1 || return 0
+    kmx rm "$src" >/dev/null || {
+        warn "kmx kept its index of $src (above)"
+        return 1
+    }
+}
+
 # Every index holds what the image's compiler and tools answered, under keys that
 # do not name them.  The image a part was last finished with outlives its stamp,
 # which a run removes as it starts, so an interrupted run does not hide the change.
@@ -249,8 +262,7 @@ cmd_tags() {
     local tree
     tree="$(kbl_tree "${rest[0]:-}")" || exit 1
     local src
-    src="$(kbl_tree_src "$tree")" || exit 1
-    [[ -d "$src" ]] || die "no kernel source in $tree"
+    src="$(kbl_tree_ksrc "$tree")" || exit 1
     local gen=0 tin="" cin="" kin="" cs twhy="" cwhy="" kwhy=""
     [[ $tags -eq 0 ]] || twhy="$(_index_unusable "$tree" tags)"
     [[ $clangd -eq 0 ]] || cwhy="$(_index_unusable "$tree" clangd)"

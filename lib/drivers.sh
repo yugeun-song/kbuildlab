@@ -319,7 +319,7 @@ _drv_show() { # _drv_show TREE [--dropped|--json]
 _drv_why() { # _drv_why TREE SYMBOL
     local tree="$1" src arch
     local -a named=()
-    src="$(kbl_tree_src "$tree")" || exit 1
+    src="$(kbl_tree_ksrc "$tree")" || exit 1
     arch="$(kbl_tree_arch "$tree")" || exit 1
     [[ -f "$src/.config" ]] || die "no .config in $src"
     mapfile -t named < <(_drv_named "$tree")

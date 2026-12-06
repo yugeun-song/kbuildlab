@@ -604,7 +604,7 @@ cmd_build() {
     tree="$(kbl_tree "${rest[0]:-}")" || exit 1
     local arch src jobs name moved=0 wiped=0 why=""
     arch="$(kbl_tree_arch "$tree")" || exit 1
-    src="$(kbl_tree_src "$tree")" || exit 1
+    src="$(kbl_tree_ksrc "$tree")" || exit 1
     name="$(kbl_tree_label "$tree")"
     _unkeep "$tree" || exit 1
     [[ -f "$src/.config" ]] || die "no .config in $src -- run: kbuildlab config $name --preset"

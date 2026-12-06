@@ -266,7 +266,7 @@ COMMANDS = [
         args=["treeid"],
         notes=[ID_NOTE],
         opts=[
-            Opt("--purge", "also delete its source, its data and its indexes (asks first)"),
+            Opt("--purge", "also delete its source, its data and its indexes, kmx's too (asks first)"),
             Opt("--yes|-y", "do not ask"),
         ],
     ),

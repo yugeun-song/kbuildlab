@@ -617,6 +617,20 @@ kbl_tree_src() {
     printf '%s\n' "$n"
 }
 
+# The kernel source of a tree, for a command that reads or builds it.  A source
+# that is gone is reported as gone, with the two ways out, instead of as the
+# first file a later step misses.
+kbl_tree_ksrc() { # kbl_tree_ksrc TREE
+    local tree="$1" src label
+    src="$(kbl_tree_src "$tree")" || exit 1
+    label="$(kbl_tree_label "$tree")"
+    [[ -d "$src" ]] || die "the source of $label is gone: $src
+       kbuildlab sync $label clones it again; kbuildlab rm $label unregisters the tree"
+    kbl_is_ksrc "$src" || die "the SRC of $label is not a kernel source: $src
+       kbuildlab set $label SRC=/path/to/linux"
+    printf '%s\n' "$src"
+}
+
 # --- per-run state -----------------------------------------------------------
 # Where `run` records what it started and `attach`, `drgn`, `resume` and
 # `trees` read it back.  A path, not a constant, because it is a contract

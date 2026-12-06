@@ -287,7 +287,7 @@ USAGE
     fi
     tree="$(kbl_tree "${REST[0]:-}")" || exit 1
     arch="$(kbl_tree_arch "$tree")" || exit 1
-    src="$(kbl_tree_src "$tree")" || exit 1
+    src="$(kbl_tree_ksrc "$tree")" || exit 1
     _statedir="$(kbl_statedir)" || exit 1
 
     # --board NAME: a real SoC's machine model in place of the tree's machine, so its

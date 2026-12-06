@@ -159,9 +159,14 @@ and the host each time, never stored. `trees --narrow` prints each tree as a sho
 block instead of a table row, for a terminal narrower than the table; `-q` prints
 the IDs only. `rm` and `mv` refuse while a guest of the tree runs; `rm --purge`
 asks first (`--yes` for scripts). `SRC` is stored as an absolute path (`set
-SRC=~/linux` expands it). `prune` keeps a tree whose source's parent is missing
+SRC=~/linux` expands it). `rm` also deletes the tree's lab record. `rm --purge`
+deletes the source, the data directory and the indexes (clangd, the tag view and
+kmx), and then the directory that held the source when it is empty and inside the
+workspace. `prune` keeps a tree whose source's parent is missing
 too (a drive not mounted) or that was never built or run, and never deletes a data
-directory holding a persistent disk.
+directory holding a persistent disk. A tree it unregisters loses its indexes but
+keeps its lab record, so `init --restore ID` can bring it back. A command that
+reads or builds a source that is gone stops and names `sync` and `rm`.
 
 ### The lab/ record
 
@@ -1095,7 +1100,8 @@ completions/           the bash and zsh completions install.sh puts in place
 tests/                 tree.conf grammar, cli.py against the parsers, the tag view, build outputs,
                        drivers.py against a made-up tree and the kernel's own kconfig,
                        fdt.py against fdtget and damaged blobs, the refusals of dt and
-                       firmware, guest.py, which boots a tree and runs commands in it,
+                       firmware, what rm and prune delete and how a gone source is
+                       reported, guest.py, which boots a tree and runs commands in it,
                        dt-guest.py, which holds a booted kernel's memory and CPUs to
                        its tree from inside the guest and from outside,
                        and style.py, which holds a checkout to its formatters and to
