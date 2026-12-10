@@ -53,8 +53,7 @@ _dt_context() { # _dt_context TREE BOOT BOARD
         boot=direct
         _dt_ctx="board-$board"
     else
-        [[ -n "$boot" ]] || boot="$(kbl_tree_get "$tree" BOOT)"
-        boot="${boot:-direct}"
+        [[ -n "$boot" ]] || boot="$(kbl_tree_boot "$tree")"
         case "$boot" in
             direct | uboot | uefi) ;;
             *) die "dt: unknown boot mode '$boot' (direct, uboot, uefi)" ;;

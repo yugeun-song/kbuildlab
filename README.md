@@ -412,7 +412,8 @@ Every command takes `-h`/`--help`.
 ```
 kbuildlab run [tree] [options] [-- QEMU ARGS]
   --run                      boot now instead of freezing at the reset vector
-  --boot direct|uboot|uefi   boot path (default: the tree's BOOT, else direct)
+  --boot direct|uboot|uefi   boot path (default: the tree's BOOT, else its arch's: uboot on arm64,
+                             OpenSBI then uboot on riscv64, uefi -- OVMF, then GRUB -- on x86_64)
   --kaslr | --no-kaslr       randomized vs deterministic base (default: the tree's KASLR, else off);
                              --nokaslr is --no-kaslr; the words kaslr and nokaslr ask the same
                              (KASLR, below)

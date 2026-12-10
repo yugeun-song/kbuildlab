@@ -3,6 +3,7 @@ MACHINE=virt,aia=aplic-imsic
 CPU=rva23s64
 CONSOLE=ttyS0
 KERNEL_IMAGE_REL=arch/riscv/boot/Image
+BOOT=uboot
 GDB_PORT=1236
 QMP_PORT=11236
 STORAGE=emmc

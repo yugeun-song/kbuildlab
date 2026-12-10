@@ -607,6 +607,19 @@ kbl_tree_arch() {
     esac
 }
 
+# How a tree's runs boot when no --boot says: its BOOT, else the BOOT its arch's
+# template states (templates/tree.conf.ARCH: the firmware a board of that arch
+# boots through), else direct.  run, attach, dt, drivers and trees all ask here.
+kbl_tree_boot() { # kbl_tree_boot TREE
+    local b arch
+    b="$(kbl_tree_get "$1" BOOT)"
+    if [[ -z "$b" ]]; then
+        arch="$(kbl_tree_arch "$1")" || exit 1
+        b="$(kbl_conf_get "${KBL_REPO}/templates/tree.conf.$arch" BOOT)"
+    fi
+    printf '%s\n' "${b:-direct}"
+}
+
 # The kernel source a tree builds: SRC in its tree.conf, an absolute path.
 kbl_tree_src() {
     local tree="$1" s n

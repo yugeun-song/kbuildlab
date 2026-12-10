@@ -56,7 +56,9 @@ kbuildlab run [TREE] [options] [-- QEMU ARGS]
   boot a built tree under QEMU, frozen at reset for a debugger (--run to boot now)
 
   --run              boot now instead of freezing at reset
-  --boot MODE        direct | uboot | uefi (default: the tree's BOOT)
+  --boot MODE        direct | uboot | uefi (default: the tree's BOOT, else its
+                     arch's: uboot on arm64, OpenSBI then uboot on riscv64,
+                     uefi -- OVMF, then GRUB -- on x86_64)
   --kaslr|--no-kaslr randomized vs deterministic base (default: the tree's
                      KASLR, else off); --nokaslr is --no-kaslr.  The words
                      kaslr and nokaslr in --append, in a qemu -append after --,
@@ -373,8 +375,8 @@ USAGE
     _owned=""
     _ownedsmp=""
     if [[ $NO_DTB -eq 0 && -z "$DTB" ]]; then
-        _own="${BOOT:-$(kbl_tree_get "$tree" BOOT)}"
-        _own="$(kbl_tree_data "$tree")/dt/$([[ -n "$board" ]] && echo "board-$board" || echo "${_own:-direct}")"
+        _own="${BOOT:-$(kbl_tree_boot "$tree")}"
+        _own="$(kbl_tree_data "$tree")/dt/$([[ -n "$board" ]] && echo "board-$board" || echo "$_own")"
         if [[ -f "$_own/attached" && -s "$_own/custom.machine" ]]; then
             _owned="$(sed -n 's/^mem //p' "$_own/custom.machine" | head -1)"
             _ownedsmp="$(sed -n 's/^smp //p' "$_own/custom.machine" | head -1)"
@@ -732,9 +734,9 @@ USAGE
     fi
 
     # Boot mode: direct (-kernel, fast, immediate head.S _text) or a firmware chain.
-    # Stated per tree with BOOT= in tree.conf; --boot overrides; default direct.
-    [[ -n "$BOOT" ]] || BOOT="$(kbl_tree_get "$tree" BOOT)"
-    [[ -n "$BOOT" ]] || BOOT="direct"
+    # Stated per tree with BOOT= in tree.conf; --boot overrides; a tree that states
+    # none boots as its arch's template says (kbl_tree_boot).
+    [[ -n "$BOOT" ]] || BOOT="$(kbl_tree_boot "$tree")"
     # OVMF/UEFI wants the modern q35 chipset on x86.
     if [[ "$BOOT" == uefi && "$arch" == x86_64 && "$machine" == pc ]]; then
         machine=q35
@@ -1814,10 +1816,18 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
             [[ -n "$INITRD" ]] && say "initrd       $rootfs" \
                 || say "initrd       none -- kernel panics at mount-root if continued (early-boot only)"
         fi
-    elif [[ "$ROOT" == disk ]]; then
-        say "boot         $BOOT firmware chain; kernel on the system disk's partition 1"
     else
-        say "boot         $BOOT firmware chain; rootfs on boot disk"
+        # The stages, as the boot modes above put them together.
+        case "$BOOT:$arch" in
+            uboot:riscv64) _chain="OpenSBI (qemu's -bios), then U-Boot" ;;
+            uboot:*) _chain="U-Boot" ;;
+            uefi:*) _chain="OVMF, then GRUB" ;;
+        esac
+        if [[ "$ROOT" == disk ]]; then
+            say "boot         $BOOT: $_chain; kernel on the system disk's partition 1"
+        else
+            say "boot         $BOOT: $_chain; rootfs on boot disk"
+        fi
     fi
     [[ "$ROOT" == disk ]] && say "root         disk $_sdboot (PARTUUID $_puuid)"
     [[ -z "$_owned" ]] || say "memory       $MEM, the size the tree's own device tree states"

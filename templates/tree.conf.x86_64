@@ -3,6 +3,7 @@ MACHINE=q35,sata=off,i8042=off,vmport=off
 CPU=host
 CONSOLE=ttyS0
 KERNEL_IMAGE_REL=arch/x86/boot/bzImage
+BOOT=uefi
 GDB_PORT=1234
 QMP_PORT=11234
 STORAGE=nvme

@@ -58,8 +58,8 @@ _drv_profiles() { # _drv_profiles TREE
         riscv64:virt | riscv64:virt-*) [[ ",$machine," == *,aia=aplic-imsic,* ]] && sym=CONFIG_RISCV_IOMMU_PCI ;;
     esac
     [[ -n "$sym" ]] && grep -Eqx "${sym}=y" "$src/.config" 2>/dev/null && iommu=1
-    boot="$(kbl_tree_get "$tree" BOOT)"
-    [[ -f "$(kbl_tree_data "$tree")/dt/${boot:-direct}/attached" ]] && own=1
+    boot="$(kbl_tree_boot "$tree")"
+    [[ -f "$(kbl_tree_data "$tree")/dt/$boot/attached" ]] && own=1
     # Such a kernel reaches the IOMMU only through the tree's own device tree, and
     # that states the IOMMU only when tree.conf does.
     if [[ $iommu -eq 1 && "$arch" != x86_64 ]] && ! _dt_reads_iommu_map "$src"; then

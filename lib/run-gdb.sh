@@ -400,8 +400,7 @@ fi
 # only evidence left.  It describes the tree's DEFAULT mode, so it holds only while
 # that is what is running.
 if [[ -z "${GDBTOOLS_ENTRY_PA:-}" && -n "$_tree_entry" ]]; then
-    _sboot="$(kbl_tree_get "$tree" BOOT)"
-    [[ -z "$_sboot" ]] && _sboot=direct
+    _sboot="$(kbl_tree_boot "$tree")"
     [[ "${_bmode:-$_sboot}" == "$_sboot" ]] && export GDBTOOLS_ENTRY_PA="$_tree_entry"
 fi
 
@@ -456,13 +455,12 @@ if [[ "$arch" == "x86_64" && "$_kaslr" == 1 && -z "$_op_entry" && -n "${GDBTOOLS
     unset GDBTOOLS_ENTRY_PA
 fi
 
-# How this guest was booted: its run state, else the tree's default, else
-# direct.  gdbtools derives from it the hw entry break a firmware chain needs
-# and, on x86, the boot protocol's decompressor address for a direct boot, when
-# nothing states them; both are also stated here, so a gdbtools older than
+# How this guest was booted: its run state, else the tree's default
+# (kbl_tree_boot).  gdbtools derives from it the hw entry break a firmware chain
+# needs and, on x86, the boot protocol's decompressor address for a direct boot,
+# when nothing states them; both are also stated here, so a gdbtools older than
 # GDBTOOLS_BOOT gets them too.
-_eboot="${_bmode:-$(kbl_tree_get "$tree" BOOT)}"
-_eboot="${_eboot:-direct}"
+_eboot="${_bmode:-$(kbl_tree_boot "$tree")}"
 [[ -n "${GDBTOOLS_BOOT:-}" ]] || export GDBTOOLS_BOOT="$_eboot"
 
 # x86 KASLR recovery reads the decompressor's vmlinux; hand its path over so

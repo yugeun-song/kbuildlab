@@ -474,7 +474,12 @@ COMMANDS = [
         rest="QEMU ARGS",
         opts=[
             Opt("--run", "boot now instead of freezing at reset"),
-            Opt("--boot", "direct, uboot or uefi (default: the tree's BOOT)", "MODE", "choice:direct,uboot,uefi"),
+            Opt(
+                "--boot",
+                "direct, uboot or uefi (default: the tree's BOOT, else its arch's)",
+                "MODE",
+                "choice:direct,uboot,uefi",
+            ),
             Opt(
                 "--board",
                 "boot on a real SoC's machine model from boards/ instead of the tree's "

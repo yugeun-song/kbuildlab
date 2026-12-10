@@ -32,6 +32,7 @@ DATA = os.environ.get("KBL_DATA_HOME") or os.path.join(
 STATE = os.environ.get("KBL_STATE_DIR") or "/dev/shm"
 
 ARCHES = {"arm64": "arm64", "aarch64": "arm64", "riscv64": "riscv64", "x86_64": "x86_64"}
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAME_MAX = 32
 NAME_RE = re.compile(r"[A-Za-z0-9._+][A-Za-z0-9._+-]*")
 ID_LIKE = re.compile(r"[0-9a-fA-F]{4,16}")
@@ -57,6 +58,12 @@ def c(code, text):
 def conf_get(tree_dir, key):
     """kbl_tree_get's grammar (lib/common.sh), held to it by tests/tree-conf-vectors.json."""
     return conf_file_get(os.path.join(tree_dir, "tree.conf"), key)
+
+
+def tree_boot(tree_dir, arch):
+    """kbl_tree_boot (lib/common.sh): the tree's BOOT, else its arch's template's, else direct."""
+    template = os.path.join(REPO, "templates", "tree.conf.%s" % arch)
+    return conf_get(tree_dir, "BOOT") or (arch and conf_file_get(template, "BOOT")) or "direct"
 
 
 def conf_file_get(path, key):
@@ -265,7 +272,7 @@ def basic(tid, every=None):
         "arch": arch,
         "ref": conf_get(tdir, "VERSION"),
         "upstream": conf_get(tdir, "UPSTREAM") or "stable",
-        "boot": conf_get(tdir, "BOOT") or "direct",
+        "boot": tree_boot(tdir, arch),
         "gdb_port": conf_get(tdir, "GDB_PORT"),
         "qmp_port": conf_get(tdir, "QMP_PORT"),
         "problems": [],
