@@ -167,12 +167,16 @@ cmd_inspect() {
 }
 
 cmd_add() {
-    local src="" arch="" version="" upstream=""
+    local src="" arch="" version="" upstream="" llvm=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --arch)
                 arch="${2:?--arch needs a value}"
                 shift 2
+                ;;
+            --llvm)
+                llvm=1
+                shift
                 ;;
             --version)
                 version="${2:?--version needs a value}"
@@ -210,6 +214,7 @@ cmd_add() {
     mkdir -p "$tree" || die "add: cannot create $tree"
     _kbl_new_conf "$tree/tree.conf" "$arch" "${version:-}" "$src"
     [[ -n "$upstream" ]] && _kbl_conf_set "$tree/tree.conf" UPSTREAM "$upstream"
+    [[ -n "$llvm" ]] && _kbl_conf_set "$tree/tree.conf" LLVM "$llvm"
     [[ -n "$version" ]] || warn "add: no tag or branch is checked out in $src, so VERSION is empty; \`sync\` needs it:
        kbuildlab set $(kbl_tree_label "$tree") VERSION=<tag or branch>"
     ok "registered $(kbl_tree_label "$tree") -> $src"

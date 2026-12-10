@@ -136,7 +136,8 @@ Trees of one kernel version, even of one commit, differ in what they are
 configured as. `kbuildlab set TREE NAME=defconfig` gives a tree a name that says
 how: up to 32 letters, digits, `.`, `_`, `+` or `-`, not starting with `-` and not
 4 to 16 hex digits (that would read as an ID), and one tree's at a time. `trees`
-shows it in `NAME` and the SHA-256 of the tree's `.config` in `CONFIG`, so two
+shows it in `NAME`, the compiler the `.config` was made with in `CC` (`gcc 16.0.1`,
+`clang 21.1.8`), and the SHA-256 of the tree's `.config` in `CONFIG`, so two
 trees whose configurations differ never look alike; `trees` and `inspect` flag a
 name that several trees state (by an edit by hand) or that is no name. When kmx
 has indexed the tree, `set` and `unset` hand the name to kmx too, and `tags`
@@ -145,9 +146,9 @@ cloned into, and the directory name is only a path: two trees may use the same
 one in different places.
 
 ```
-kbuildlab trees [-q|--json|--narrow]        ID NAME ARCH KERNEL REF COMMIT CONFIG BUILT GUESTS SOURCE
+kbuildlab trees [-q|--json|--narrow]        ID NAME ARCH CC KERNEL REF COMMIT CONFIG BUILT GUESTS SOURCE
 kbuildlab inspect TREE [--json|--format KEY]
-kbuildlab add DIR [--arch A]                register a source you have (arch from .config)
+kbuildlab add DIR [--arch A] [--llvm]       register a source you have (arch from .config)
 kbuildlab get|set|unset TREE KEY...         read or write tree.conf keys; edit opens it
 kbuildlab mv ID DIR [--no-move]             move the source and repoint SRC
 kbuildlab rm ID [--purge] [--yes]           unregister; --purge also deletes the source
@@ -1007,9 +1008,18 @@ image (with aarch64 and riscv64 cross compilers), 9 through 13 in the legacy one
 ```
 IMAGE=kbuildlab-legacy:latest   # which image; unset means the default one
 GCC=16                          # which compiler in it; unset means the image's own gcc
+LLVM=1                          # clang, ld.lld and the llvm binutils instead of gcc
 HOSTCC_FLAGS=-fcommon           # appended to HOSTCC only; usually unset
 KCFLAGS=-fvar-tracking-assignments   # appended after the kernel's own CFLAGS
 ```
+
+`LLVM=1` (or `init`/`add --llvm`) builds the tree with the default image's clang
+21, as kbuild's own `LLVM=1` does; `LLVM=-21` names the versioned tools and
+`LLVM=/usr/lib/llvm-21/bin/` the ones in a directory. It
+excludes `GCC=`, and switching it changes the compiler, so the next build starts
+from scratch. An image built before the `Containerfile` installed `lld` has clang
+but no `ld.lld`; `config` and `build` stop and say so until `kbuildlab image`
+builds it anew.
 
 "The newest toolchain" is not one answer across these trees: gcc-10 turned
 `-fno-common` on by default and a pre-5.6 kernel's host tools then collide at link;
@@ -1027,8 +1037,10 @@ into it is deliberate.
   the way to undo a flag the kernel hard-codes without editing it; keep it to
   debug-information flags. kbuildlab also adds a few automatically: `-g3` when
   `CONFIG_DEBUG_INFO=y` is set (unless `KCFLAGS` already sets another `-g*`
-  level, so gdb gets DWARF macro definitions), `-fvar-tracking-assignments` to a
-  kernel that turns it off (v4.6, so optimised locals stay printable), `-fno-PIE`
+  level, so gdb gets DWARF macro definitions; under clang every `-g3` brings
+  `-fdebug-macro`, without which clang writes none), `-fvar-tracking-assignments` to a kernel that
+  turns it off (v4.6, so optimised locals stay printable; gcc only, since clang
+  refuses the option), `-fno-PIE`
   to one that never turns PIE off (whose arm64 modules otherwise fail to build),
   and the `make-cmd` `$(pound)` fix so a make-4.2-era kernel builds incrementally
   under make 4.3+.

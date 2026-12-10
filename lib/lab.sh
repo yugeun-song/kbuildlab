@@ -4,13 +4,17 @@
 
 # ---------------------------------------------------------------- init
 cmd_init() {
-    local arch="" version="$KBL_DEFAULT_VERSION" upstream="" ws="" restore=0 srcdir=""
+    local arch="" version="$KBL_DEFAULT_VERSION" upstream="" ws="" restore=0 srcdir="" llvm=""
     local -a ids=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --workspace)
                 ws="${2:?--workspace needs a directory}"
                 shift 2
+                ;;
+            --llvm)
+                llvm=1
+                shift
                 ;;
             --restore)
                 restore=1
@@ -67,6 +71,7 @@ cmd_init() {
     mkdir -p "$root" || die "init: cannot create $root"
     _kbl_new_conf "$root/tree.conf" "$arch" "$version" "$srcdir"
     [[ -n "$upstream" ]] && _kbl_conf_set "$root/tree.conf" UPSTREAM "$upstream"
+    [[ -n "$llvm" ]] && _kbl_conf_set "$root/tree.conf" LLVM "$llvm"
     ok "registered $(kbl_tree_label "$root")"
     if [[ -d "$srcdir/.git" ]]; then
         say "source       $srcdir (a clone is already there; sync fetches into it)"

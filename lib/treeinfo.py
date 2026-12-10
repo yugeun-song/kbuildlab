@@ -172,6 +172,19 @@ def _config_value(cfg, key):
     return None
 
 
+def cc_label(cfg):
+    """The compiler a .config was made with, as "gcc 16.0.1" or "clang 21.1.8".
+
+    Kconfig writes the version of the compiler it ran as a number (160001), and
+    0 for the other compiler.  A kernel older than 4.19 writes neither."""
+    for family, key in (("clang", "CONFIG_CLANG_VERSION"), ("gcc", "CONFIG_GCC_VERSION")):
+        code = _config_value(cfg, key) or ""
+        if code.isdigit() and int(code):
+            n = int(code)
+            return "%s %d.%d.%d" % (family, n // 10000, n // 100 % 100, n % 100)
+    return None
+
+
 def _starttime(pid):
     try:
         with open("/proc/%s/stat" % pid) as f:
@@ -293,6 +306,7 @@ def info(tid, live=None, deep=False, every=None, describe=True):
     d["config_present"] = bool(is_src and os.path.isfile(os.path.join(src, ".config")))
     d["config_hash"] = config_hash(os.path.join(src, ".config")) if is_src else None
     d["compiler"] = _config_value(os.path.join(src, ".config"), "CONFIG_CC_VERSION_TEXT") if is_src else None
+    d["cc"] = cc_label(os.path.join(src, ".config")) if is_src else None
     live = guests() if live is None else live
     d["guests"] = live.get(os.path.realpath(tdir), [])
     if deep:
@@ -340,7 +354,7 @@ def cmd_list(args):
     if "--narrow" in args:
         _list_blocks(infos)
         return 0
-    head = ["ID", "NAME", "ARCH", "KERNEL", "REF", "COMMIT", "CONFIG", "BUILT", "GUESTS", "SOURCE"]
+    head = ["ID", "NAME", "ARCH", "CC", "KERNEL", "REF", "COMMIT", "CONFIG", "BUILT", "GUESTS", "SOURCE"]
     table: list[list[str]] = []
     flagged: list[bool] = []
     for d in infos:
@@ -350,6 +364,7 @@ def cmd_list(args):
                 d["label"],
                 d["name"] or "-",
                 d["arch"] or "?",
+                d["cc"] or "-",
                 d["release"] or d["version"] or "-",
                 d["ref"] or "-",
                 (d["commit"] or "-")[:12],
@@ -368,11 +383,11 @@ def cmd_list(args):
             cell = v.ljust(width[i]) if i < len(width) else v
             if i == 0:
                 cell = c("1;31" if bad else "1", cell)
-            elif i == 7:
+            elif i == 8:
                 cell = c("2", cell) if v == "-" else c("32", cell)
-            elif i == 8 and v != "-":
+            elif i == 9 and v != "-":
                 cell = c("33", cell)
-            elif i in (5, 6):
+            elif i in (6, 7):
                 cell = c("36", cell)
             cells.append(cell)
         print("  ".join(cells))
@@ -414,6 +429,7 @@ def _list_blocks(infos):
                     c("1;31" if d["problems"] else "1", d["label"]),
                     d["name"] or "-",
                     d["arch"] or "?",
+                    d["cc"] or "-",
                     d["release"] or d["version"] or "-",
                 ]
             )

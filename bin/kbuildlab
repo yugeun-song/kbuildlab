@@ -48,15 +48,16 @@ usage() {
 ${KBL_B}kbuildlab${KBL_0} -- register, build, boot and debug Linux kernel trees
 
 ${KBL_Y}Trees (any directory, any time):${KBL_0}
-  ${KBL_C}kbuildlab trees${KBL_0} [-q|--json|--narrow]      every registered tree: name, kernel,
-                                            commit, .config hash, build state,
-                                            running guests, source;
+  ${KBL_C}kbuildlab trees${KBL_0} [-q|--json|--narrow]      every registered tree: name, compiler,
+                                            kernel, commit, .config hash, build
+                                            state, running guests, source;
                                             --narrow prints one block per tree
   ${KBL_C}kbuildlab inspect${KBL_0} TREE [--json|--format K]  everything known about one tree
-  ${KBL_C}kbuildlab add${KBL_0} DIR [--arch A]              register a kernel source you already have
-  ${KBL_C}kbuildlab init${KBL_0} DIR --arch ARCH [--version V]
+  ${KBL_C}kbuildlab add${KBL_0} DIR [--arch A] [--llvm]     register a kernel source you already have
+  ${KBL_C}kbuildlab init${KBL_0} DIR --arch ARCH [--version V] [--llvm]
                                             register a new tree whose source sync
-                                            clones into DIR (default $KBL_DEFAULT_VERSION)
+                                            clones into DIR (default $KBL_DEFAULT_VERSION);
+                                            --llvm builds it with clang, not gcc
   ${KBL_C}kbuildlab init${KBL_0} --restore [ID...]          recreate the recorded workspace and trees
   ${KBL_C}kbuildlab init${KBL_0} --workspace DIR            record the workspace (rootfs, firmware,
                                             and the lab/ record's @KBL_WORKSPACE@)

@@ -140,6 +140,49 @@ _tree_image() {
 }
 _tree_gcc() { kbl_tree_get "$1" GCC; }
 
+# A third key, LLVM, builds with clang instead, and takes kbuild's own LLVM=
+# values: 1 for the image's clang, ld.lld and llvm binutils, -21 for their
+# versioned names (clang-21, ld.lld-21, ...), and /usr/lib/llvm-21/bin/ for the
+# ones in that directory.  A tree builds with one compiler, so LLVM and GCC
+# exclude each other.  kbuild reads LLVM=0 as LLVM=1, so 0 is refused, not off.
+_tree_llvm() { # _tree_llvm TREE
+    local v
+    v="$(kbl_tree_get "$1" LLVM)"
+    # Only the letters of a path or a version: the value reaches make, which
+    # would expand a $(...) in it.
+    [[ -z "$v" || "$v" == 1 || "$v" =~ ^-[A-Za-z0-9._+-]+$ || "$v" =~ ^/[A-Za-z0-9._+/-]*/$ ]] \
+        || die "LLVM=$v in $1/tree.conf: write LLVM=1, LLVM=-<suffix> or LLVM=/<directory>/, as kbuild takes them"
+    [[ -z "$v" || -z "$(_tree_gcc "$1")" ]] \
+        || die "$1/tree.conf names both GCC= and LLVM=; a tree builds with one compiler"
+    printf '%s\n' "$v"
+}
+
+# The name of an LLVM tool under an LLVM value, by kbuild's rule: a directory
+# is put before it, a suffix after it.
+_llvm_tool() { # _llvm_tool NAME LLVM
+    case "$2" in
+        */) printf '%s%s\n' "$2" "$1" ;;
+        -*) printf '%s%s\n' "$1" "$2" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+_llvm_cc() { _llvm_tool clang "$1"; }
+
+# An image built before the Containerfile installed lld has clang but no
+# ld.lld, and kbuild then stops at "linker is not supported" without naming
+# the image.  Asked once per config or build, and only of a tree with LLVM.
+_llvm_tools() { # _llvm_tools TREE
+    local llvm cc ld src _KBL_ACTIVE_IMAGE _KBL_ACTIVE_TREE="$1"
+    llvm="$(_tree_llvm "$1")" || exit 1
+    [[ -n "$llvm" ]] || return 0
+    cc="$(_llvm_cc "$llvm")"
+    ld="$(_llvm_tool ld.lld "$llvm")"
+    src="$(kbl_tree_src "$1")" || exit 1
+    _KBL_ACTIVE_IMAGE="$(_tree_image "$1")"
+    _in_container "$src" sh -c 'command -v "$1" && command -v "$2"' sh "$cc" "$ld" >/dev/null \
+        || die "LLVM=$llvm builds with $cc and $ld, and $_KBL_ACTIVE_IMAGE lacks one: kbuildlab image builds it anew"
+}
+
 # The make arguments that select it, one per line, or nothing when the tree
 # names no version.  Only the compiler is versioned: CROSS_COMPILE still
 # supplies ld/as/objcopy, which the distribution ships in one version per
@@ -177,7 +220,11 @@ _tree_gcc() { kbl_tree_get "$1" GCC; }
 # read back cut short by make 4.3 and later, so each build finds every command
 # changed and compiles everything again.  Later kernels fixed make-cmd with a
 # $(pound); given on the command line, that definition fixes this kernel too.
-_cc_args() { # _cc_args TREE ARCH
+#
+# Under LLVM the same rules hold with clang's spelling: -g3 writes no macro
+# definitions until -fdebug-macro asks for them, and clang has no
+# -fvar-tracking-assignments at all (it refuses the option).
+_cc_args() { # _cc_args TREE ARCH LLVM
     local g pre hf kf src mk
     g="$(_tree_gcc "$1")"
     kf="$(kbl_tree_get "$1" KCFLAGS)"
@@ -188,7 +235,11 @@ _cc_args() { # _cc_args TREE ARCH
         && [[ ! " $kf " =~ [[:space:]]-g([0-3]|gdb[0-3]?)[[:space:]] ]]; then
         kf="-g3${kf:+ $kf}"
     fi
-    if grep -q -- '-fno-var-tracking-assignments' "$mk" 2>/dev/null \
+    # Whether kbuildlab or the tree.conf asked for -g3, it means the macros too.
+    if [[ -n "$3" && " $kf " =~ [[:space:]]-g(gdb)?3[[:space:]] && " $kf " != *" -fdebug-macro "* ]]; then
+        kf="$kf -fdebug-macro"
+    fi
+    if [[ -z "$3" ]] && grep -q -- '-fno-var-tracking-assignments' "$mk" 2>/dev/null \
         && [[ " $kf " != *" -fvar-tracking-assignments "* ]]; then
         kf="${kf:+$kf }-fvar-tracking-assignments"
     fi
@@ -198,8 +249,12 @@ _cc_args() { # _cc_args TREE ARCH
     # Each key stands on its own.  HOSTCC_FLAGS in particular must not need GCC= to
     # take effect: a tree can want -fcommon on the image's own compiler without
     # naming a version, and a flag that is read, accepted and then dropped is worse
-    # than one that is refused.
-    if [[ -n "$g" ]]; then
+    # than one that is refused.  LLVM= alone sets kbuild's CC, LD, binutils and
+    # HOSTCC, so only HOSTCC_FLAGS needs HOSTCC spelled out, as that clang.
+    if [[ -n "$3" ]]; then
+        printf '%s\n' "LLVM=$3"
+        [[ -n "$hf" ]] && printf '%s\n' "HOSTCC=$(_llvm_cc "$3") $hf"
+    elif [[ -n "$g" ]]; then
         pre="$(_cross "$2")"
         printf '%s\n' "CC=${pre}gcc-${g}" "HOSTCC=gcc-${g}${hf:+ $hf}" "HOSTCXX=g++-${g}"
     elif [[ -n "$hf" ]]; then
@@ -209,9 +264,10 @@ _cc_args() { # _cc_args TREE ARCH
     # Kbuild strips DEBUG_CFLAGS when generating .s files (bounds.s,
     # asm-offsets.s, rq-offsets.s), but KCFLAGS bypasses that filter. With -g3,
     # GCC splits long .debug_macro strings across .ascii lines; a line starting
-    # with "->" matches sed-offsets and corrupts the generated header.
+    # with "->" matches sed-offsets and corrupts the generated header.  clang's
+    # -fdebug-macro asks for the same macro strings, so it is dropped with -g3.
     if [[ " $kf " =~ [[:space:]]-g ]]; then
-        printf '%s\n' 'cmd_cc_s_c=$(CC) $(filter-out $(DEBUG_CFLAGS) $(CC_FLAGS_LTO) -g%, $(c_flags)) $(DISABLE_LTO) -fverbose-asm -S -o $@ $<'
+        printf '%s\n' 'cmd_cc_s_c=$(CC) $(filter-out $(DEBUG_CFLAGS) $(CC_FLAGS_LTO) -g% -fdebug-macro, $(c_flags)) $(DISABLE_LTO) -fverbose-asm -S -o $@ $<'
     fi
     local inc
     inc="$(kbl_tree_src "$1")/scripts/Kbuild.include"
@@ -224,10 +280,13 @@ _cc_args() { # _cc_args TREE ARCH
 
 # The make command line for a tree's arch and compiler, left in _KBL_MAKE.
 _kmake_args() { # _kmake_args TREE
-    local arch
+    local arch llvm
     arch="$(kbl_tree_arch "$1")" || exit 1
+    # Read here, not in _cc_args: a refusal inside the process substitution
+    # below would only cut the argument list short.
+    llvm="$(_tree_llvm "$1")" || exit 1
     local -a cc=()
-    mapfile -t cc < <(_cc_args "$1" "$arch")
+    mapfile -t cc < <(_cc_args "$1" "$arch" "$llvm")
     _KBL_MAKE=(make ARCH="$(_karch "$arch")" CROSS_COMPILE="$(_cross "$arch")" "${cc[@]+"${cc[@]}"}")
 }
 
@@ -333,6 +392,7 @@ cmd_config() {
     [[ -d "$src" ]] || die "no kernel source at $src -- run: kbuildlab sync $(kbl_tree_label "$tree")"
     local _KBL_ACTIVE_IMAGE _KBL_ACTIVE_TREE="$tree"
     _KBL_ACTIVE_IMAGE="$(_tree_image "$tree")"
+    _llvm_tools "$tree"
 
     local -a frags=() soft=()
     [[ -f "$tree/config-fragment" ]] && frags+=("$tree/config-fragment")
@@ -483,7 +543,12 @@ _build_identity() { # _build_identity TREE
     src="$(kbl_tree_src "$tree")" || exit 1
     _KBL_ACTIVE_IMAGE="$(_tree_image "$tree")"
     _kmake_args "$tree"
-    for a in "${_KBL_MAKE[@]}"; do [[ "$a" == CC=* ]] && cc="${a#CC=}"; done
+    for a in "${_KBL_MAKE[@]}"; do
+        case "$a" in
+            CC=*) cc="${a#CC=}" ;;
+            LLVM=*) cc="$(_llvm_cc "${a#LLVM=}")" ;;
+        esac
+    done
     a="$(_in_container "$src" sh -c "${cc:-$(_cross "$arch")gcc} --version | head -1")" && [[ -n "$a" ]] || return 0
     printf 'arch %s\n%s\n' "$arch" "$a"
 }
@@ -608,6 +673,7 @@ cmd_build() {
     name="$(kbl_tree_label "$tree")"
     _unkeep "$tree" || exit 1
     [[ -f "$src/.config" ]] || die "no .config in $src -- run: kbuildlab config $name --preset"
+    _llvm_tools "$tree"
     jobs="$(_kbl_jobs)" || exit 1
     if _build_moved "$tree"; then
         moved=1

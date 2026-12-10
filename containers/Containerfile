@@ -81,6 +81,14 @@ RUN ln -sf gcc-15 /usr/bin/gcc && ln -sf g++-15 /usr/bin/g++ \
     && ln -sf riscv64-linux-gnu-gcc-15 /usr/bin/riscv64-linux-gnu-gcc \
     && ln -sf riscv64-linux-gnu-g++-15 /usr/bin/riscv64-linux-gnu-g++
 
+# The linker of a tree that builds with clang (LLVM=1 in its tree.conf); clang
+# and the llvm binutils come in with dwarves above.  It has a layer of its own
+# after the gcc ones, so a rebuild that still finds those in the build cache
+# reuses them.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        lld \
+    && rm -rf /var/lib/apt/lists/*
+
 # `install` must be GNU coreutils', not uutils'.
 #
 # Ubuntu 26.04 makes uutils coreutils the default and leaves GNU's at

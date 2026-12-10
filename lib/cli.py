@@ -100,6 +100,7 @@ KEY_DESC = {
     "STORAGE": "root disk bus preset (virtio, nvme, scsi, ahci)",
     "DRIVERS": "driver build mode (guest or all)",
     "GCC": "GCC major version inside the container image",
+    "LLVM": "build with clang and the LLVM tools instead of gcc: 1, -<suffix> or /<directory>/, as in kbuild",
     "IMAGE": "container image name override",
     "KCFLAGS": "extra C compiler flags passed to kbuild",
     "HOSTCC_FLAGS": "extra flags appended to HOSTCC",
@@ -156,7 +157,7 @@ class Cmd:
 COMMANDS = [
     Cmd(
         "trees",
-        "every registered tree: name, kernel, commit, .config hash, build state, guests, source",
+        "every registered tree: name, compiler, kernel, commit, .config hash, build state, guests, source",
         "[ls] [-q|--json|--narrow]",
         aliases=["ls"],
         opts=[
@@ -179,7 +180,7 @@ COMMANDS = [
     Cmd(
         "add",
         "register a kernel source you already have, under a new ID",
-        "DIR [--arch A] [--version V] [--upstream U]",
+        "DIR [--arch A] [--version V] [--upstream U] [--llvm]",
         args=["dir"],
         opts=[
             Opt("--arch", "arm64, riscv64 or x86_64 (default: read from DIR/.config)", "ARCH", "arch"),
@@ -195,13 +196,14 @@ COMMANDS = [
                 "UPSTREAM",
                 "choice:stable,mainline",
             ),
+            Opt("--llvm", "build with clang and the LLVM tools instead of gcc (writes LLVM=1)"),
         ],
     ),
     Cmd(
         "init",
         "register a new tree under a new ID, to clone into DIR with sync; recreate "
         "recorded trees; or record the workspace",
-        "DIR --arch ARCH [--version V] [--upstream U] | --restore [ID...] | --workspace DIR",
+        "DIR --arch ARCH [--version V] [--upstream U] [--llvm] | --restore [ID...] | --workspace DIR",
         args=["initarg*"],
         opts=[
             Opt("--arch", "arm64, riscv64 or x86_64", "ARCH", "arch"),
@@ -212,6 +214,7 @@ COMMANDS = [
                 "UPSTREAM",
                 "choice:stable,mainline",
             ),
+            Opt("--llvm", "build with clang and the LLVM tools instead of gcc (writes LLVM=1)"),
             Opt(
                 "--restore",
                 "recreate the recorded workspace and the recorded trees (all, or "

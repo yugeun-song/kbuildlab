@@ -2,9 +2,10 @@
 """Hold a tree's NAME to what README.md ("Trees") says: two trees of one kernel
 version and commit differ in `trees` by NAME and by the hash of their .config,
 a NAME names its tree wherever an ID does (never for rm and mv), and a NAME
-that is no name or that two trees share is refused or flagged.  Runs against a
-registry of its own in a temporary directory, with kmx off; nothing is built,
-booted or fetched."""
+that is no name or that two trees share is refused or flagged.  `trees` also
+shows in CC the compiler each .config was made with.  Runs against a registry
+of its own in a temporary directory, with kmx off; nothing is built, booted or
+fetched."""
 
 import json
 import os
@@ -20,7 +21,7 @@ SHELL_ERROR = re.compile(
     r"unbound variable|syntax error|command not found|bad substitution|"
     r"ambiguous redirect|integer expression|Traceback"
 )
-A, B, C = "a" * 16, "b" * 16, "c" * 16
+A, B, C, D, E = "a" * 16, "b" * 16, "c" * 16, "d" * 16, "e" * 16
 
 failed = 0
 checked = 0
@@ -101,15 +102,20 @@ def main():
         tree(root, A, "CONFIG_ARM64_VA_BITS_39=y\n")
         tree(root, B, "CONFIG_ARM64_VA_BITS_52=y\n")
         c = tree(root, C, "CONFIG_ARM64_VA_BITS_39=y\n")
+        tree(root, D, "CONFIG_CC_IS_CLANG=y\nCONFIG_GCC_VERSION=0\nCONFIG_CLANG_VERSION=210108\n")
+        tree(root, E, "CONFIG_CC_IS_GCC=y\nCONFIG_GCC_VERSION=160001\nCONFIG_CLANG_VERSION=0\n")
 
         listing = expect(env, ["trees"], 0, "NAME", "CONFIG")
         a, b, cc = row(listing, A[:12]), row(listing, B[:12]), row(listing, C[:12])
         head = listing.splitlines()[0].split()
-        check("trees header", head[:7] == ["ID", "NAME", "ARCH", "KERNEL", "REF", "COMMIT", "CONFIG"], listing)
+        check("trees header", head[:8] == ["ID", "NAME", "ARCH", "CC", "KERNEL", "REF", "COMMIT", "CONFIG"], listing)
         check("unnamed trees show '-'", a[1:2] == ["-"] and b[1:2] == ["-"], listing)
-        check("one kernel version", a[3:4] == b[3:4] == ["7.4.0-rc5"], listing)
-        check("different .config, different CONFIG", a[6:7] != b[6:7], listing)
-        check("same .config, same CONFIG", a[6:7] == cc[6:7], listing)
+        check("no compiler version, no CC", a[3:4] == ["-"], listing)
+        check("clang in CC", row(listing, D[:12])[3:5] == ["clang", "21.1.8"], listing)
+        check("gcc in CC", row(listing, E[:12])[3:5] == ["gcc", "16.0.1"], listing)
+        check("one kernel version", a[4:5] == b[4:5] == ["7.4.0-rc5"], listing)
+        check("different .config, different CONFIG", a[7:8] != b[7:8], listing)
+        check("same .config, same CONFIG", a[7:8] == cc[7:8], listing)
 
         expect(env, ["set", A, "NAME=preset"], 0, "NAME=preset")
         expect(env, ["set", B, "NAME=defconfig"], 0, "NAME=defconfig")
@@ -140,6 +146,7 @@ def main():
             by_id.get(B, {}).get("name") == "defconfig" and len(by_id.get(B, {}).get("config_hash") or "") == 64,
             out[:400],
         )
+        check("trees --json compiler", by_id.get(D, {}).get("cc") == "clang 21.1.8", out[:400])
 
         with open(os.path.join(c, "tree.conf"), "a") as f:
             f.write("NAME=preset\n")

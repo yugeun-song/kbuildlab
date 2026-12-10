@@ -143,8 +143,16 @@ _kbl_image_tags() {
 # in parentheses and the version after it.  The program name is dropped on purpose --
 # a cross compiler is named aarch64-linux-gnu-gcc but is the same toolchain as gcc,
 # while the host's "gcc (GCC) 15.1.0" and the image's "gcc (Ubuntu 13.3.0-...) 13.3.0"
-# share the name and are the two that must never mix in one build tree.
-_cc_fingerprint() { sed -n 's/.*(\(.*\)) *\([0-9][0-9.]*\).*/\1 \2/p' <<<"${1:-}" | head -1; }
+# share the name and are the two that must never mix in one build tree.  A clang
+# banner puts its vendor before the name ("Ubuntu clang version 21.1.8
+# (6ubuntu1)"), so there it is everything up to "version", and the version.
+_cc_fingerprint() {
+    if [[ "${1:-}" == *"clang version "* ]]; then
+        sed -n 's/^\(.*\)clang version \([0-9][0-9.]*\).*/\1clang \2/p' <<<"$1" | head -1
+    else
+        sed -n 's/.*(\(.*\)) *\([0-9][0-9.]*\).*/\1 \2/p' <<<"${1:-}" | head -1
+    fi
+}
 
 _containers_status() {
     local c rc=0
@@ -250,9 +258,14 @@ _containers_status() {
         tr="$(kbl_tree "$t" 2>/dev/null)" || continue
         timg="$(_tree_image "$tr")"
         tprog="$(_cross "$(kbl_tree_arch "$tr" 2>/dev/null)")gcc"
-        local g
+        local g l
         g="$(_tree_gcc "$tr")"
         [[ -n "$g" ]] && tprog="${tprog}-${g}"
+        if l="$(_tree_llvm "$tr")"; then
+            [[ -n "$l" ]] && tprog="$(_llvm_cc "$l")"
+        else
+            rc=1
+        fi
         _treeimg["$t"]="$timg"
         _treeprog["$t"]="$tprog"
         case " ${_progs[$timg]:-} " in *" $tprog "*) : ;; *) _progs["$timg"]="${_progs[$timg]:-} $tprog" ;; esac

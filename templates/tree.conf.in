@@ -36,6 +36,12 @@ SRC=@SRC@
 # came from a different compiler than the one named here.
 # IMAGE=kbuildlab-legacy:latest
 # GCC=13
+# LLVM=1 builds with the image's clang, ld.lld and llvm binutils instead of gcc,
+# as kbuild's own LLVM=1 does; LLVM=-21 takes clang-21 and the rest by version,
+# and LLVM=/usr/lib/llvm-21/bin/ the ones in that directory.
+# It excludes GCC=, and changing it changes the compiler, so the next build
+# starts from scratch.
+# LLVM=1
 # HOSTCC_FLAGS is appended to HOSTCC and reaches the host tools only, never the
 # kernel's own objects.  One real use: -fcommon, which lets a pre-5.6 kernel's
 # host tools link under gcc-10 and later.
