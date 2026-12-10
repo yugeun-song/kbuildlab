@@ -470,6 +470,15 @@ too (`GDBTOOLS_PANELS=` turns the panels off). It also passes
 `add-auto-load-safe-path <source>`, so the kernel's `lx-*` commands load for that
 session without any line in an init file.
 
+A tree built with clang (`CONFIG_CC_IS_CLANG=y` in its `.config`) attaches with
+LLDB instead: `pwndbg-lldb` when it is installed, else `lldb`, and `$KBL_LLDB`
+names another. It loads the vmlinux and connects with `gdb-remote`, and
+`--stop start_kernel` sets a breakpoint there and continues. Everything gdbtools
+does (the run to `_text`, the early-boot symbols, the firmware stages, and the
+`--json` session for the editor) is gdb's and is left out or refused until
+lldbtools exists. Arguments after `--` go to `lldb`; with them `lldb` runs even
+where `pwndbg-lldb` is installed, which takes no LLDB arguments.
+
 The gdb-port flag differs by command: `run` names it `-g` (QEMU's spelling),
 `attach` names it `-p`.
 

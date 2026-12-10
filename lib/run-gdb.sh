@@ -34,7 +34,11 @@ kbuildlab attach [TREE] [options] [-- GDB ARGS]
                          asking (for scripts)
   --json                 print the session as JSON instead of starting gdb (with
                          --list: the live guests) -- what the nvim adapter reads
-  -- GDB ARGS            pass the rest straight to gdb
+  -- GDB ARGS            pass the rest straight to gdb (to lldb for a clang tree)
+
+  A tree built with clang attaches with LLDB: pwndbg-lldb when it is installed,
+  else lldb (\$KBL_LLDB names another).  The run to _text, --stop relocated and
+  --json are gdb's and gdbtools', so there they are skipped or refused.
 
   TREE is a tree's ID (or a unique prefix of 4+ hex digits), or a path inside its
   source; omitted, the current tree.
@@ -194,6 +198,69 @@ src="$(kbl_tree_src "$tree")" || exit 1
 vmlinux="$src/vmlinux"
 [[ -f "$vmlinux" ]] || die "no vmlinux at $vmlinux
        build it first: kbuildlab build $(kbl_tree_label "$tree")"
+
+# A kernel built with clang attaches with LLDB, pwndbg's LLDB mode when it is
+# installed, until lldbtools brings gdbtools to LLDB.  The .config says which
+# compiler built this vmlinux, whatever tree.conf says now.  Everything after
+# this block is gdb's: gdbtools' settings, the run to _text, the firmware stages
+# and the --json session the editor starts gdb from.
+if grep -qx 'CONFIG_CC_IS_CLANG=y' "$src/.config" 2>/dev/null; then
+    _label="$(kbl_tree_label "$tree")"
+    [[ $JSON -eq 0 ]] || die "attach --json describes a gdb session, and $_label is built with clang,
+       which attaches with LLDB; the editor's adapter has no LLDB session yet"
+    [[ $FW_RELOCATED -eq 0 ]] \
+        || die "attach --stop relocated runs gdb's firmware script; $_label is built with clang and attaches with LLDB"
+    if [[ -n "${_r_sf:-}" && -r "$_r_sf" ]]; then
+        _b="$(sed -n 's/^KBL_BOARD=//p' "$_r_sf" | head -1)"
+        [[ -n "$_b" && -r "$KBL_REPO/boards/$_b.conf" && -n "$(kbl_conf_get "$KBL_REPO/boards/$_b.conf" GDB_INFERIOR)" ]] \
+            && die "attach: on $_b the kernel runs on a second CPU cluster, which only gdb's extended-remote session
+       reaches; $_label is built with clang and attaches with LLDB"
+    fi
+    # The address the stub was bound to, by the same rule as gdb's below.
+    _host=""
+    [[ -n "${_r_sf:-}" && -r "$_r_sf" ]] && _host="$(sed -n 's/^KBL_GDB_BIND=//p' "$_r_sf" | head -1)"
+    if [[ -z "$_host" && -n "${_r_pid:-}" ]]; then
+        _gdev="$(kbl_qemu_arg "$_r_pid" -gdb 2>/dev/null)"
+        [[ "$_gdev" == tcp:* ]] && {
+            _host="${_gdev#tcp:}"
+            _host="${_host%:*}"
+        }
+    fi
+    case "$_host" in "" | "0.0.0.0" | "::" | "[::]") _host="localhost" ;; esac
+    # A hardware breakpoint, as the guest is frozen before the MMU maps STOP_AT,
+    # and a software one is a write to that address.
+    declare -a _then=()
+    [[ -n "$STOP_AT" ]] && _then=("breakpoint set --hardware --name $STOP_AT" "process continue")
+    [[ $BOOTBREAK -eq 1 && -z "$STOP_AT" ]] \
+        && say "bootbreak    off: stopping at head.S _text takes gdbtools' kearly, which has no LLDB side yet"
+    _lldb="${KBL_LLDB:-}"
+    if [[ -z "$_lldb" ]]; then
+        _lldb=lldb
+        [[ ${#PASS[@]} -eq 0 ]] && command -v pwndbg-lldb >/dev/null 2>&1 && _lldb=pwndbg-lldb
+    fi
+    command -v "$_lldb" >/dev/null 2>&1 \
+        || die "attach: '$_lldb' is not installed; $_label is built with clang and attaches with LLDB (\$KBL_LLDB names the one to run)"
+    if [[ "$(basename "$_lldb")" == pwndbg-lldb ]]; then
+        [[ ${#PASS[@]} -eq 0 ]] || die "attach: pwndbg-lldb takes no LLDB arguments; KBL_LLDB=lldb runs lldb with them"
+        # pwndbg-lldb takes a target and nothing to run after it, so its launch() is
+        # run with the commands, by the Python its own script names.
+        read -r -a _py <<<"$(sed -n '1s/^#![[:space:]]*//p' "$(command -v "$_lldb")")"
+        _q="${vmlinux//\\/\\\\}"
+        if [[ ${#_py[@]} -gt 0 ]] && "${_py[@]}" -c 'from pwndbginit.pwndbg_lldb import launch, prepend_venv_bin_to_path
+from pwndbg.dbg_mod.lldb.repl import UserCancelledError' 2>/dev/null; then
+            say "attaching    pwndbg-lldb -> $_host:$PORT ($_label is built with clang)"
+            exec "${_py[@]}" "$KBL_REPO/lib/pwndbg-lldb-attach.py" "target create \"${_q//\"/\\\"}\"" \
+                "gdb-remote $_host:$PORT" "${_then[@]+"${_then[@]}"}"
+        fi
+        warn "attach: this pwndbg-lldb cannot be started with commands; attaching with lldb"
+        _lldb=lldb
+        command -v lldb >/dev/null 2>&1 || die "attach: lldb is not installed either"
+    fi
+    declare -a _args=("$vmlinux" -o "gdb-remote $_host:$PORT")
+    for _c in "${_then[@]+"${_then[@]}"}"; do _args+=(-o "$_c"); done
+    say "attaching    $_lldb -> $_host:$PORT ($_label is built with clang)"
+    exec "$_lldb" "${_args[@]}" "${PASS[@]+"${PASS[@]}"}"
+fi
 
 # The gdb to run: stated ($KBL_GDB, or GDB= in tree.conf), else the first of
 # the distribution spellings that has a working Python.

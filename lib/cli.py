@@ -546,7 +546,7 @@ COMMANDS = [
     ),
     Cmd(
         "attach",
-        "attach gdb to a running guest, stopped at head.S _text by default",
+        "attach gdb (LLDB for a clang-built tree) to a running guest, stopped at head.S _text by default",
         "[TREE] [options] [-- GDB ARGS]",
         args=["tree"],
         own_help=True,

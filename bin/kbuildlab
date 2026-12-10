@@ -129,7 +129,8 @@ ${KBL_Y}Run and debug:${KBL_0}
   ${KBL_C}kbuildlab attach${KBL_0} [TREE] [--port N]        attach gdb to a running guest, stopped
                                             at head.S _text (--no-bootbreak, --list,
                                             --first, --json for the session spec;
-                                            --stop firmware|relocated debugs U-Boot)
+                                            --stop firmware|relocated debugs U-Boot);
+                                            a clang-built tree attaches with LLDB
   ${KBL_C}kbuildlab drgn${KBL_0}   [TREE] [--qmp-port N]    attach drgn over QMP
   ${KBL_C}kbuildlab resume${KBL_0} [TREE] [--port N]        resume a guest a dead debugger left paused
 
