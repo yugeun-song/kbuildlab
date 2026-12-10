@@ -884,7 +884,9 @@ replaces the primary NIC's device type, `LAN_NICS` adds NICs on one private segm
 inside the guest (XDP and RDMA between its own ports), `PCIE_DEVICES`, `IOMMU` and
 `EXT_MODULES` are the driver lab above, and `QEMU_ARGS` goes to qemu after
 kbuildlab's own arguments and before `-- ARGS` (a `-append` in it joins the kernel's
-command line instead). `DRIVERS` is `guest` (the
+command line instead). QEMU's eMMC refuses some sizes a firmware boot disk has, so
+under `STORAGE=emmc` the copy of the boot disk a run makes for itself grows to the
+next power of two; a disk the tree keeps is not resized. `DRIVERS` is `guest` (the
 default) or `all`, the device drivers the tree builds (Device drivers).
 
 **Grammar.** `KEY`, optional blanks, `=`, optional blanks, the value; the first

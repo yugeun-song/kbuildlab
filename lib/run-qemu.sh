@@ -1416,6 +1416,16 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
         *) die "unknown boot mode '$BOOT' (known: direct, uboot, uefi)" ;;
     esac
     # The disk the boot reads first: a firmware chain's boot disk, or the system disk.
+    # QEMU's eMMC refuses some sizes a boot disk has (113 MiB: not a power of two)
+    # and takes every power of two, so the copy this run made for itself grows to
+    # the next one; the space past its partitions stays empty and costs nothing on
+    # disk.  A disk the tree keeps is never resized here.
+    if [[ -n "$_bdisk" && "$_bdisk" == "$shmdisk" && "$STORAGE" == emmc ]]; then
+        _bsz="$(stat -c%s "$_bdisk")" || die "cannot read the size of $_bdisk"
+        _p2=1
+        while ((_p2 < _bsz)); do _p2=$((_p2 * 2)); done
+        truncate -s "$_p2" "$_bdisk" || die "could not grow $_bdisk to $_p2 bytes for the eMMC"
+    fi
     [[ -n "$_bdisk" ]] && _disk sys hd0 "$_bdisk" "$_bvirt"
     # Attach the persistent disk (after any boot disk, so it never displaces hd0). The
     # serial is how the guest tells it apart from the boot disk regardless of which
