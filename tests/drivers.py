@@ -513,15 +513,29 @@ def kernel_messages(root):
         "stack dump: WARNING: CPU: 0 PID: 1 at drivers/foo.c:12 foo_probe+0x10/0x20",
         "virtio: virtio_net virtio0: virtio: device refuses features: 3",
         "iommu fault: DMAR: [DMA Read NO_PASID] Request device [00:03.0] fault addr 0x1000",
-        "stack dump: udevd[1735]: syscall 439",
         "taint: W (WARN) O (OOT_MODULE)",
     ]
     check(rc == 0 and got == want, "dmesg: what the scan's boot did not print is new: %r" % got)
+    # udevd's unknown syscall counts as the scan's swapon one: whichever task
+    # hits the rate limit first reports it, under its own syscall number.
     check(
-        "kernel       m: 2 line(s) the scan's boot printed too, so not the trim's (deprecated 1, stack dump 1)"
+        "kernel       m: 3 line(s) the scan's boot printed too, so not the trim's (deprecated 1, stack dump 2)"
         in out.getvalue(),
         "dmesg: what the scan's boot printed too is counted, numbers aside: %r" % out.getvalue(),
     )
+    faulted, refault = os.path.join(root, "kmsg.fault"), os.path.join(root, "kmsg.refault")
+    fault = "unhandled level 2 translation fault (11) at 0x00000000, esr 0x92000006"
+    with open(faulted, "w") as f:
+        f.write("[    2.0] bar[12]: %s\n[    2.0] CPU: 0 PID: 12 Comm: bar Not tainted 4.6.7+ #32\n" % fault)
+    with open(refault, "w") as f:
+        f.write("[    2.1] foo[77]: %s\n[    2.1] CPU: 1 PID: 77 Comm: foo Not tainted 4.6.7+ #32\n" % fault)
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = drivers.main(
+            ["dmesg", "--source", src, "--profile", "m", "--console", refault, "--scan", faulted, "--new", fresh]
+        )
+    with open(fresh) as f:
+        got = f.read().splitlines()
+    check(rc == 0 and got == ["stack dump: foo[77]: %s" % fault], "dmesg: another task's fault is new: %r" % got)
     mixed, plain = os.path.join(root, "kmsg.mixed"), os.path.join(root, "kmsg.plain")
     with open(plain, "w") as f:
         f.write("udevd[1]: syscall 439\nCPU: 0 PID: 1 Comm: udevd Not tainted\nx1 : 0000007f8c9bbe80 x0 : 000b0000\n")

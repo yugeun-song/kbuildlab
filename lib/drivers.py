@@ -1234,11 +1234,18 @@ def console_trouble(path, names):
     return out
 
 
-COMM_PID = re.compile(r"^\S+\[\d+\]:")
+UNKNOWN_SYSCALL = re.compile(r"^\S+\[\d+\]: syscall \d+$")
 
 
 def trouble_key(kind, text):
-    return (kind, re.sub(r"\d+", "#", COMM_PID.sub("#[#]:", text)))
+    """What two boots' troubles share when they are one: the line without its
+    numbers.  An unknown syscall's report, comm[pid]: syscall N, loses its task
+    as well: whichever task hits the rate limit first reports it, under its own
+    syscall number.  Any other line keeps its task, so another task's fault is
+    new."""
+    if UNKNOWN_SYSCALL.match(text):
+        return (kind, "#[#]: syscall #")
+    return (kind, re.sub(r"\d+", "#", text))
 
 
 def cmd_dmesg(a):
