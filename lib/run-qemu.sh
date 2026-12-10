@@ -6,6 +6,8 @@ _self="$(readlink -f "${BASH_SOURCE[0]}")"
 KBL_REPO="$(cd -P "$(dirname "$_self")/.." && pwd)"
 # shellcheck source=/dev/null
 source "${KBL_REPO}/lib/common.sh"
+# shellcheck source=/dev/null
+source "${KBL_REPO}/lib/cmdline.sh"
 
 # One brace group, parsed whole before any of it runs: editing this file while a
 # guest runs cannot change what the launcher does when the guest exits.
@@ -56,7 +58,10 @@ kbuildlab run [TREE] [options] [-- QEMU ARGS]
   --run              boot now instead of freezing at reset
   --boot MODE        direct | uboot | uefi (default: the tree's BOOT)
   --kaslr|--no-kaslr randomized vs deterministic base (default: the tree's
-                     KASLR, else off); --nokaslr is --no-kaslr
+                     KASLR, else off); --nokaslr is --no-kaslr.  The words
+                     kaslr and nokaslr in --append, in a qemu -append after --,
+                     in CMDLINE_EXTRA or in QEMU_ARGS ask the same; this run's
+                     answer beats the tree's, and two that differ are refused
   --kvm|--no-kvm     x86 only; default TCG for deterministic early-boot HW bp
   --initrd PATH | --no-initrd    root fs image, or none (early-boot only)
   --root KIND        initramfs | disk (default: the tree's ROOT, else initramfs);
@@ -65,7 +70,8 @@ kbuildlab run [TREE] [options] [-- QEMU ARGS]
   --append WORDS     extra kernel command-line words, repeatable; added after
                      the tree's CMDLINE_EXTRA. Reaches the guest in every boot
                      mode: -append (direct), boot.scr bootargs (u-boot),
-                     grub.cfg linux (uefi)
+                     grub.cfg linux (uefi).  A qemu -append after -- (or in
+                     QEMU_ARGS) is added the same way, after these
   --net|--no-net     user/virtio NIC with ssh forward, or none
   --ssh-port N       host port forwarded to guest :22 (default: the tree's
                      SSH_PORT, else 2222; a busy default moves on)
@@ -152,11 +158,11 @@ USAGE
                 shift
                 ;; # default: TCG, deterministic early-boot HW breakpoints
             --kaslr)
-                KASLR=1
+                kbl_kaslr_ask run "$1" 1
                 shift
                 ;; # boot with KASLR active
             --no-kaslr | --nokaslr)
-                KASLR=0
+                kbl_kaslr_ask run "$1" 0
                 shift
                 ;; # default: nokaslr, deterministic
             --initrd)
@@ -388,9 +394,6 @@ USAGE
     MEM="${MEM:-$KBL_DEFAULT_MEM}"
     [[ -n "$SMP" ]] || SMP="$(kbl_tree_get "$tree" SMP)"
     SMP="${SMP:-$KBL_DEFAULT_SMP}"
-    [[ -n "$KASLR" ]] || KASLR="$(kbl_tree_get "$tree" KASLR)"
-    KASLR="${KASLR:-0}"
-    [[ "$KASLR" == 0 || "$KASLR" == 1 ]] || die "KASLR in $tree/tree.conf is '$KASLR'; it is 0 or 1"
     # MEM and SMP go to qemu as written, so every form it takes works (2G,maxmem=8G;
     # 4,cores=2) and qemu judges them; only a blank would split its command line.
     [[ "$MEM" != *[[:space:]]* ]] || die "MEM is '$MEM'; it may not contain blanks"
@@ -421,6 +424,37 @@ USAGE
     image="$src/$image_rel"
     [[ -f "$image" ]] || die "no kernel image at $image
        build it first: kbuildlab build $(kbl_tree_label "$tree")"
+
+    # QEMU_ARGS: the tree's extra qemu arguments, split on blanks, before -- ARGS.  A
+    # board's own replace them: they attach its peripherals, the tree's suit its
+    # machine.  A -append among either is taken out here and joins the kernel's
+    # command line below, the way --append does (lib/cmdline.sh).
+    if [[ -n "$board" ]]; then
+        read -r -a _qargs <<<"$(_bget QEMU_ARGS)"
+        _qsource="QEMU_ARGS of board $board"
+        [[ -n "$(kbl_tree_get "$tree" QEMU_ARGS)" ]] \
+            && _bdrop+=("qemu args    the tree's QEMU_ARGS left out on $board; -- ARGS still apply")
+    else
+        read -r -a _qargs <<<"$(kbl_tree_get "$tree" QEMU_ARGS)"
+        _qsource="QEMU_ARGS in $tree/tree.conf"
+    fi
+    kbl_qemu_take_append ${_qargs[@]+"${_qargs[@]}"}
+    _qargs=(${_KBL_QEMU_REST[@]+"${_KBL_QEMU_REST[@]}"})
+    _tappend=(${_KBL_QEMU_APPEND[@]+"${_KBL_QEMU_APPEND[@]}"})
+    kbl_qemu_take_append ${EXTRA[@]+"${EXTRA[@]}"}
+    EXTRA=(${_KBL_QEMU_REST[@]+"${_KBL_QEMU_REST[@]}"})
+    _rappend=(${_KBL_QEMU_APPEND[@]+"${_KBL_QEMU_APPEND[@]}"})
+    # KASLR, from everything that may ask for it (lib/cmdline.sh): --kaslr and
+    # --no-kaslr were recorded as the options were read.
+    _cmdx="$(kbl_tree_get "$tree" CMDLINE_EXTRA)"
+    kbl_kaslr_ask tree "KASLR in $tree/tree.conf" "$(kbl_tree_get "$tree" KASLR)"
+    kbl_kaslr_ask_words tree "CMDLINE_EXTRA in $tree/tree.conf" "$_cmdx"
+    kbl_kaslr_ask_words tree "-append in $_qsource" ${_tappend[@]+"${_tappend[@]}"}
+    kbl_kaslr_ask_words run "--append" ${APPEND_EXTRA[@]+"${APPEND_EXTRA[@]}"}
+    kbl_kaslr_ask_words run "qemu -append after --" ${_rappend[@]+"${_rappend[@]}"}
+    kbl_kaslr_decide
+    KASLR="$_KBL_KASLR"
+    _kaslr_word="$(kbl_kaslr_word "$src" "$image_rel" "$KASLR")" || exit 1
 
     qemu="$(kbl_tree_get "$tree" QEMU_BIN)"
     qemu="${qemu:-$(kbl_qemu "$arch")}"
@@ -976,7 +1010,7 @@ USAGE
     fi
 
     append="console=$console"
-    [[ $KASLR -eq 1 ]] || append="$append nokaslr"
+    [[ -n "$_kaslr_word" ]] && append="$append $_kaslr_word"
     [[ "$_iommu" == intel-iommu ]] && append="$append intel_iommu=on"
     [[ "$ROOT" == disk ]] && append="$append root=PARTUUID=$_puuid rootwait rw"
     # Extra command-line words.  Stated per tree with CMDLINE_EXTRA= in tree.conf and
@@ -1023,16 +1057,21 @@ USAGE
        the grub.cfg into extra commands: $1" ;;
         esac
     }
-    _cmdx="$(kbl_tree_get "$tree" CMDLINE_EXTRA)"
-    if [[ -n "$_cmdx" ]]; then
-        _cmdline_ok "$_cmdx" "CMDLINE_EXTRA in $tree/tree.conf"
-        append="$append $_cmdx"
-    fi
-    for _w in "${APPEND_EXTRA[@]+"${APPEND_EXTRA[@]}"}"; do
-        [[ -n "$_w" ]] || continue
-        _cmdline_ok "$_w" "--append"
-        append="$append $_w"
-    done
+    # The tree's words first, then this run's.  kaslr and nokaslr are left out of
+    # them: the one word KASLR needs is on the line already.
+    _add_words() { # _add_words SOURCE TEXT...
+        local source="$1" t w
+        shift
+        for t in "$@"; do
+            [[ -n "$t" ]] || continue
+            _cmdline_ok "$t" "$source"
+            while IFS= read -r w; do append="$append $w"; done < <(kbl_cmdline_drop_kaslr "$t")
+        done
+    }
+    _add_words "CMDLINE_EXTRA in $tree/tree.conf" "$_cmdx"
+    _add_words "-append in $_qsource" ${_tappend[@]+"${_tappend[@]}"}
+    _add_words "--append" ${APPEND_EXTRA[@]+"${APPEND_EXTRA[@]}"}
+    _add_words "qemu -append after --" ${_rappend[@]+"${_rappend[@]}"}
     # The console is the guest's serial line, multiplexed with qemu's monitor on
     # this terminal and with signals off: Ctrl-C is a byte for the guest (it stops a
     # `ping` there instead of killing qemu), Ctrl-A X quits qemu, Ctrl-A C reaches
@@ -1575,15 +1614,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
             -device "virtserialport,bus=kblwszbus.0,chardev=kblwsz,name=org.kbuildlab.winsize")
     fi
     [[ $RUN -eq 1 ]] || CMD+=(-S)
-    # QEMU_ARGS: the tree's extra qemu arguments, split on blanks, before -- ARGS.  A
-    # board's own replace them: they attach its peripherals, the tree's suit its machine.
-    if [[ -n "$board" ]]; then
-        read -r -a _qargs <<<"$(_bget QEMU_ARGS)"
-        [[ -n "$(kbl_tree_get "$tree" QEMU_ARGS)" ]] \
-            && _bdrop+=("qemu args    the tree's QEMU_ARGS left out on $board; -- ARGS still apply")
-    else
-        read -r -a _qargs <<<"$(kbl_tree_get "$tree" QEMU_ARGS)"
-    fi
+    # QEMU_ARGS (or the board's), without the -append taken out above.
     CMD+=(${_qargs[@]+"${_qargs[@]}"})
     CMD+=("${EXTRA[@]+"${EXTRA[@]}"}")
 
@@ -1824,8 +1855,13 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
     fi
     [[ $QMP -eq 1 ]] && say "qmp          :$QMPPORT and $qmpsock$([[ $_nofwcfg -eq 0 ]] && echo ' (drgn reads the guest here; it does not pause it)')" \
         || say "qmp          none (--no-qmp) -- drgn has no way in"
-    [[ $KASLR -eq 1 ]] && say "kaslr        on (randomized; 'kearly kaslr auto' calibrates the slide)" \
-        || say "kaslr        off (nokaslr, deterministic)"
+    _kby="$_KBL_KASLR_BY"
+    [[ "$_kby" == "the default" ]] || _kby="asked by $_kby"
+    if [[ $KASLR -eq 1 ]]; then
+        say "kaslr        on (${_kby}${_kaslr_word:+, passing $_kaslr_word}; randomized: 'kearly kaslr auto' calibrates the slide)"
+    else
+        say "kaslr        off (${_kby}${_kaslr_word:+, passing $_kaslr_word}; deterministic)"
+    fi
     # Copy-pasteable: the name is quoted (it may contain spaces) and the port is
     # named whenever it is not the tree's default -- which is exactly when a second
     # guest of this tree exists and the bare name would land in the chooser.

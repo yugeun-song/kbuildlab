@@ -414,7 +414,8 @@ kbuildlab run [tree] [options] [-- QEMU ARGS]
   --run                      boot now instead of freezing at the reset vector
   --boot direct|uboot|uefi   boot path (default: the tree's BOOT, else direct)
   --kaslr | --no-kaslr       randomized vs deterministic base (default: the tree's KASLR, else off);
-                             --nokaslr is --no-kaslr
+                             --nokaslr is --no-kaslr; the words kaslr and nokaslr ask the same
+                             (KASLR, below)
   --kvm | --no-kvm           x86 only; TCG by default, for deterministic early-boot HW breakpoints
   --initrd PATH | --no-initrd
   --root initramfs|disk      root fs (default: the tree's ROOT, else initramfs); disk is
@@ -434,7 +435,8 @@ kbuildlab run [tree] [options] [-- QEMU ARGS]
                              has modules)
   --board [NAME]             a real SoC's machine model from boards/ in place of the
                              tree's machine (NAME omitted: the boards for its arch)
-  --append WORDS             extra kernel command-line words, repeatable
+  --append WORDS             extra kernel command-line words, repeatable; a qemu -append
+                             after -- joins them, in every boot mode
   --qmp-port N | --no-qmp    drgn's channel (default: the tree's QMP_PORT);
                              --no-qmp drops it and the vmcoreinfo device
   --port|-g N                gdb port (default: the tree's GDB_PORT)
@@ -449,6 +451,25 @@ kbuildlab attach [tree] [options] [-- GDB ARGS]
   --json                     the session as JSON instead of starting gdb (with --list:
                              the live guests); the nvim adapter starts gdb from it
 ```
+
+**KASLR** is built in by the preset and off at boot unless asked for, so addresses
+stay where the debugger expects them. A run asks with `--kaslr` or `--no-kaslr`, or
+with the word `kaslr` or `nokaslr` in `--append` or in a qemu `-append` after `--`;
+the tree asks with `KASLR=1` or `0`, or with the same words in `CMDLINE_EXTRA` or in
+a `-append` in `QEMU_ARGS`. The run's answer beats the tree's, and two answers of
+one level that differ are refused, naming both. The kernel is then given the one
+word its own arch code reads for that answer (`nokaslr` to stop a kernel that
+randomizes by default; `kaslr` to start an x86 kernel of about v4.6 that does not),
+and asking for KASLR on a kernel built without `CONFIG_RANDOMIZE_BASE` is refused.
+The run state and the `kaslr` line `run` prints say what the guest does and what
+asked for it. On x86 the panic message's `Kernel Offset: disabled` is no answer:
+x86 reports its offset only with `CONFIG_RANDOMIZE_MEMORY`, which the preset leaves
+off; `kearly kaslr auto` measures the slide either way.
+
+A qemu `-append` (after `--` or in `QEMU_ARGS`) is taken out of qemu's arguments and
+joins the command line `run` makes, after `CMDLINE_EXTRA` and `--append`; under
+U-Boot and grub the kernel's command line is not on qemu's at all, and on a direct
+boot a second `-append` would replace the console and root words.
 
 The console is the guest's serial line: **Ctrl-C reaches the guest** (it stops a
 `ping` there), **Ctrl-A X quits qemu**, Ctrl-A C switches to qemu's monitor and back.
@@ -862,7 +883,8 @@ throwaway copy; `run --reset-sysdisk` makes it again. A desktop or server x86_64
 replaces the primary NIC's device type, `LAN_NICS` adds NICs on one private segment
 inside the guest (XDP and RDMA between its own ports), `PCIE_DEVICES`, `IOMMU` and
 `EXT_MODULES` are the driver lab above, and `QEMU_ARGS` goes to qemu after
-kbuildlab's own arguments and before `-- ARGS`. `DRIVERS` is `guest` (the
+kbuildlab's own arguments and before `-- ARGS` (a `-append` in it joins the kernel's
+command line instead). `DRIVERS` is `guest` (the
 default) or `all`, the device drivers the tree builds (Device drivers).
 
 **Grammar.** `KEY`, optional blanks, `=`, optional blanks, the value; the first
