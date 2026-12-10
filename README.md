@@ -848,7 +848,8 @@ which tells it from trees of the same version; Trees)
 and the facts the commands consume: `QEMU_BIN`, `MACHINE`, `CPU`, `CONSOLE`,
 `KERNEL_IMAGE_REL`, `GDB_PORT`, `QMP_PORT`, and where they apply `BOOT`, `INITRD`,
 `PERSIST`, `EMULATE`, `CPU_PAGING`, the firmware paths (`BOOTDISK`,
-`OVMF_CODE`/`OVMF_VARS`, `UEFI_ENTRY`) and the run defaults `MEM`, `SMP`, `KASLR`,
+`OVMF_CODE`/`OVMF_VARS`, `UEFI_ENTRY`; unstated, the OVMF is the one QEMU's firmware
+descriptors name for the machine) and the run defaults `MEM`, `SMP`, `KASLR`,
 `SSH_PORT`. `GDB` names the gdb to use instead of the first that works;
 `CMDLINE_EXTRA` adds kernel command-line words in every boot mode; `GDB_BIND` is
 the gdbstub's address, default `127.0.0.1`, because a gdbstub is an

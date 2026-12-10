@@ -122,7 +122,9 @@ KCFLAGS=-g3
 # uefi boot also needs EFI_LOADER, a GRUB EFI binary whose embedded config runs
 # `search --file /grub.cfg` and `configfile /grub.cfg`.  A desktop or server
 # x86_64 is BOOT=uefi STORAGE=nvme; an embedded arm64 or riscv64 board is
-# BOOT=uboot STORAGE=emmc, with a U-Boot built for MMC over PCI.
+# BOOT=uboot STORAGE=emmc, with a U-Boot built for MMC over PCI.  A uefi boot
+# that states no OVMF_CODE and OVMF_VARS takes the OVMF QEMU's firmware
+# descriptors name for the machine.
 # ROOT=disk
 # ROOTFS_IMAGE=/path/to/rootfs/<arch>/images/rootfs.ext4
 # SYSDISK=disk/system.img

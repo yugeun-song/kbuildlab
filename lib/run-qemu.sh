@@ -1330,7 +1330,18 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
             # copy) boots grub2 from an ESP disk. Paths per tree; --bios overrides CODE.
             code="${BIOS:-$(kbl_tree_get "$tree" OVMF_CODE)}"
             vars="$(kbl_tree_get "$tree" OVMF_VARS)"
-            [[ -n "$code" && -n "$vars" ]] || die "boot uefi: state OVMF_CODE= and OVMF_VARS= in $tree/tree.conf"
+            # A tree that states no OVMF boots the one QEMU's own firmware
+            # descriptors name for this machine (lib/qemufw.py).
+            if [[ -z "$code" || -z "$vars" ]]; then
+                mapfile -t _ovmf < <(python3 "${KBL_REPO}/lib/qemufw.py" uefi "$qemu" "$machine")
+                if [[ ${#_ovmf[@]} -eq 2 ]]; then
+                    code="${code:-${_ovmf[0]}}"
+                    vars="${vars:-${_ovmf[1]}}"
+                    say "firmware     ${_ovmf[0]}, as QEMU's firmware descriptors name it for $machine"
+                fi
+            fi
+            [[ -n "$code" && -n "$vars" ]] || die "boot uefi: no OVMF: state OVMF_CODE= and OVMF_VARS= in $tree/tree.conf
+       (QEMU's firmware descriptors name none for $machine)"
             code="$(kbl_tree_path "$tree" "$code")"
             vars="$(kbl_tree_path "$tree" "$vars")"
             [[ -f "$code" && -f "$vars" ]] || die "OVMF firmware not found: $code / $vars"
