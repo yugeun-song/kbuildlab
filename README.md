@@ -904,7 +904,9 @@ deliberately absent: `make olddefconfig` recomputes them from their selecters, s
 a hand-written line for one is discarded. `verify.sh` exists because a fragment
 whose `depends on` is unmet is dropped silently, the build succeeds, and the
 feature is missing at runtime; `kbuildlab config --preset` runs the check and
-fails loudly instead.
+fails loudly instead. A line the kernel offers only with the other compiler (its
+`depends on` requires `CC_IS_GCC` or `CC_IS_CLANG`) is reported as `COMPILER` and
+fails nothing: under clang that is `DEBUG_SECTION_MISMATCH` and `READABLE_ASM`.
 
 ### What it buys
 
