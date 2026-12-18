@@ -197,6 +197,9 @@ pick one explicitly.
 
 - [gdbtools](https://github.com/yugeun-song/gdbtools): resolves kernel symbols
   before the MMU is enabled (`attach` detects it automatically).
+- [linux-kernel-macro-extractor](https://github.com/yugeun-song/linux-kernel-macro-extractor)
+  (`kmx`): builds the macro index in `kbuildlab tags` and `kbuildlab kmx`.
+- `lldb` and `pwndbg-lldb`: alternative debugger backend for `attach`.
 - `clangd` and `python3` on the host: required for the `clangd` index (if
   absent, `tags` warns and builds the other indexes).
 - `sgdisk`, `sfdisk`, and `mtools`: required for `ROOT=disk` guests.
