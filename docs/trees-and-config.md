@@ -1,0 +1,193 @@
+# Trees and configuration
+
+## Trees
+
+kbuildlab keeps a registry, similar to how a container runtime tracks images.
+Registry records stay outside the kernel source. Only outputs from the kernel's
+`make` (the build artifacts and the ctags, cscope, and gtags indexes) land in
+the tree:
+
+```
+~/.config/kbuildlab/trees/ID/tree.conf            tree settings; edit by hand
+~/.local/share/kbuildlab/trees/ID/                boot disks, /persist, modules archive, dt/
+~/.local/share/kbuildlab/firmware/                global firmware source and builds
+```
+
+Both directories follow `XDG_CONFIG_HOME` and `XDG_DATA_HOME`. Every command
+reads `tree.conf` afresh, so an edit takes effect on the next command.
+
+Each tree has an ID: 16 hex digits read from `/dev/urandom` at registration.
+kbuildlab redraws the ID if another registered tree, a data directory, or a
+`lab/` record already uses those digits. The ID never changes afterward, so
+moving the source preserves the tree's identity. Commands display the first 12
+digits, or more digits when needed to distinguish two trees.
+
+A `TREE` argument can be:
+
+- a full ID or any unique prefix of 4 or more hex digits;
+- the tree's `NAME`;
+- any path inside the tree's source directory (or the parent directory holding
+  the source).
+
+When `TREE` is omitted, kbuildlab selects the tree that owns the current
+working directory, or the only registered tree if there is just one. An
+argument matching an existing path is treated as a path. An ambiguous prefix is
+an error. `rm` and `mv` accept an ID only, never a path or a name.
+
+Trees of the same kernel version, or even the same commit, often differ in
+configuration. `kbuildlab set TREE NAME=defconfig` assigns a descriptive name.
+A valid name uses up to 32 letters, digits, `.`, `_`, `+`, or `-`, does not
+start with `-`, does not match 4 to 16 hex digits (which would be parsed as an
+ID), and belongs to one tree at a time.
+
+`trees` displays `NAME`, the compiler recorded in `.config` under `CC` (such as
+`gcc 16.0.1` or `clang 21.1.8`), and the SHA-256 of `.config` under `CONFIG`.
+Two trees with different configurations therefore never look identical. Both
+`trees` and `inspect` flag duplicate names (from manual edits) and invalid
+names. When `kmx` has indexed the tree, `set` and `unset` forward the name to
+`kmx`, and `tags` forwards the name once it indexes the tree, so `kmx ls` shows
+the same `NAME`. `init` takes the target clone directory; the directory name is
+just a path, so two trees may use the same basename in different locations.
+
+```
+kbuildlab trees [-q|--json|--narrow]        ID NAME ARCH CC KERNEL REF COMMIT CONFIG BUILT GUESTS SOURCE
+kbuildlab inspect TREE [--json|--format KEY]
+kbuildlab add DIR [--arch A] [--llvm]       register an existing source (arch from .config)
+kbuildlab get|set|unset TREE KEY...         read or write tree.conf keys; edit opens tree.conf
+kbuildlab mv ID DIR [--no-move]             move the source and repoint SRC
+kbuildlab rm ID [--purge] [--yes]           unregister; --purge also deletes the source
+kbuildlab prune                             remove trees whose source is gone and orphaned data
+```
+
+kbuildlab reads the kernel version, commit, build time, and running guests from
+the tree and the host on every call rather than storing them. `trees --narrow`
+prints each tree as a short block for narrow terminals. `trees -q` prints IDs
+only.
+
+`rm` and `mv` refuse to run while a guest of that tree is running. `rm --purge`
+prompts for confirmation unless `--yes` is passed. `SRC` is stored as an
+absolute path (`set SRC=~/linux` expands `~`). `rm` also removes the tree's
+`lab/` record. `rm --purge` deletes the source, the data directory, and all
+indexes (clangd, the tag view, and kmx), then removes the parent directory of
+the source if that parent is empty and inside the workspace.
+
+`prune` keeps a tree if its source's parent directory is also missing (for
+example, an unmounted drive) or if the tree was never built or run. `prune`
+never deletes a data directory containing a persistent disk. A tree that `prune`
+unregisters loses its indexes but keeps its `lab/` record, so `init --restore
+ID` can restore the tree. Any command that reads or builds a missing source
+stops and suggests `sync` and `rm`.
+
+## The lab/ record
+
+Every `config` and `update` records the tree under `lab/trees/ID/` in the
+kbuildlab repository: `tree.conf`, any `config-fragment` and `firmware.conf`,
+and `.config` as written by `savedefconfig` (only the differences from the arch
+defconfig). `lab/workspace/` stores workspace-level files (files at the top of
+the workspace and at the top of each directory referenced by a `tree.conf`,
+such as rootfs and firmware build scripts) and `sources` (path, URL, and commit
+of each non-kernel checkout such as buildroot). Files over GitHub's 100 MiB
+limit are omitted by name. Records replace the workspace path with
+`@KBL_WORKSPACE@`, so no machine-specific path is committed.
+
+This layout lets you delete the workspace or clone kbuildlab onto another
+machine and recreate everything:
+
+```sh
+kbuildlab init --workspace ~/kernels --restore   # files, checkouts, every tree
+kbuildlab sync ID && kbuildlab config ID         # config starts from the record
+```
+
+`init --restore` never overwrites an existing file and restores each tree under
+its recorded ID. Commit `lab/` to preserve the snapshot.
+
+## The tree.conf
+
+`init` and `add` create `tree.conf` from `templates/`. The file defines what
+the tree is (`ARCH`, `VERSION`, `UPSTREAM`, `SRC` as the absolute path of the
+kernel source, and `NAME` to distinguish trees of the same version) and the
+settings consumed by commands:
+
+- Machine and kernel: `QEMU_BIN`, `MACHINE`, `CPU`, `CONSOLE`,
+  `KERNEL_IMAGE_REL`, `CPU_PAGING`.
+- Ports and run defaults: `GDB_PORT`, `QMP_PORT`, `SSH_PORT`, `MEM`, `SMP`,
+  `KASLR`.
+- Boot and firmware: `BOOT`, `INITRD`, `PERSIST`, `EMULATE`, `BOOTDISK`,
+  `OVMF_CODE`, `OVMF_VARS`, `UEFI_ENTRY`. When `OVMF_CODE`/`OVMF_VARS` are
+  unset, kbuildlab selects the OVMF image listed in QEMU's firmware descriptors
+  for the machine.
+- Debugging and command line: `GDB` selects a specific gdb binary instead of
+  the first working candidate. `CMDLINE_EXTRA` appends kernel command-line
+  words in every boot mode. `GDB_BIND` sets the gdbstub bind address (default
+  `127.0.0.1`, because a gdbstub gives unauthenticated read/write access to
+  guest memory).
+
+Paths may be absolute, `~/`-relative, or relative to the tree's data directory.
+`CPU_PAGING` configures paging as CPU features without rebuilding the kernel
+(`"la57=off"` pins x86 to 4-level paging; `"sv48=off,sv57=off"` pins riscv64 to
+Sv39). `MEM` and `SMP` are passed directly to QEMU's `-m` and `-smp`.
+
+For a U-Boot boot, `UBOOT_LOADADDR` and `UBOOT_RDADDR` set the kernel and
+initramfs load addresses. Only QEMU's `virt` machine has built-in defaults
+(arm64 at 1 GiB, riscv64 above U-Boot at 2 GiB), and addresses outside guest
+RAM are refused. Other machines must set both addresses plus `RAM_BASE` (hex)
+for the same bounds check. `UBOOT_FDTADDR` sets where U-Boot loads an attached
+device tree; `UBOOT_FDTADDR` is always required and is checked against the
+kernel, initramfs, and RAM bounds. `DT_DIR` sets where the tree's own device
+tree sources live. A UEFI boot requires `UEFI_ENTRY`, the physical base address
+chosen by the EFI stub; measure this value rather than assuming it.
+
+`run` passes `-nodefaults` and attaches every device explicitly:
+
+- `STORAGE` selects the bus for every attached disk: `virtio` (default), `nvme`
+  (one controller with one namespace per disk), or `emmc` (an eMMC for the
+  system or boot disk and an SD card for `/persist`, each behind a PCI SD host
+  on a PCIe root port; QEMU requires power-of-two sizes for SD cards). Because
+  QEMU's eMMC rejects some firmware boot disk sizes, `STORAGE=emmc` pads the
+  per-run copy of the boot disk up to the next power of two without modifying
+  the tree's stored disk.
+- `ROOT=disk` boots a GPT system disk instead of an initramfs. When `SYSDISK`
+  (default `disk/system.img`) does not exist, `run` creates partition 1 as
+  FAT32 of size `BOOTPART_SIZE` and partition 2 as a copy of the ext4 image
+  `ROOTFS_IMAGE`, mounted via `root=PARTUUID=`. Each run writes the kernel and
+  `boot.scr` or `grub.cfg` to partition 1. On a UEFI boot, `run` also writes
+  `EFI_LOADER` (a GRUB image whose embedded config loads `/grub.cfg`) to
+  `/EFI/BOOT/BOOTX64.EFI`. If another run already holds the disk, `run` boots a
+  throwaway copy. `run --reset-sysdisk` rebuilds the system disk from scratch.
+  A typical desktop or server x86_64 setup uses `BOOT=uefi STORAGE=nvme
+  ROOT=disk`; an embedded arm64 or riscv64 setup uses `BOOT=uboot STORAGE=emmc
+  ROOT=disk` (with U-Boot built for MMC over PCI).
+- `NIC_DEVICE` overrides the primary NIC model. `LAN_NICS` adds NICs on a
+  private internal segment for XDP and RDMA experiments between the guest's own
+  ports.
+- `PCIE_DEVICES`, `IOMMU`, and `EXT_MODULES` configure the driver development
+  environment (see [A device to write a driver for](run-and-debug.md#a-device-to-write-a-driver-for)).
+- `QEMU_ARGS` appends extra arguments after kbuildlab's own QEMU flags and
+  before `-- ARGS`. Any `-append` inside `QEMU_ARGS` is extracted and joined
+  into the kernel command line instead.
+- `DRIVERS` is `guest` (default) or `all`, controlling which hardware drivers
+  the tree builds (see [Device drivers](run-and-debug.md#device-drivers)).
+
+### Grammar
+
+Each line has the form `KEY`, optional blanks, `=`, optional blanks, and the
+value. The first line for a key wins. A value starting with `"` runs to the
+next `"`; any other value ends at the first `#`, with trailing blanks stripped.
+`kbl_tree_get` in `lib/common.sh` is the reference implementation.
+`lib/treeinfo.py` and `lib/index/clangd.py` implement the same grammar, and
+`tests/tree-conf.py` checks all three against `tests/tree-conf-vectors.json`.
+
+Every `GDBTOOLS_*` key is passed to gdb verbatim and overrides what `attach`
+sets. The one exception is `GDBTOOLS_ENTRY_PA`, which describes the tree's
+default boot mode: `attach` applies `GDBTOOLS_ENTRY_PA` only when the guest
+uses that default boot mode, and x86 KASLR clears it.
+
+### Per-machine settings
+
+Per-machine settings stay outside the repository: `~/.config/kbuildlab/workspace`
+(written by `init --workspace`, overridden by `$KBL_WORKSPACE`) and `KBL_*`
+environment variables (`KBL_CONTAINER`, `KBL_IMAGE`, `KBL_JOBS`, `KBL_GDB`,
+and others) in a file sourced by your shell, such as `~/.config/kbuildlab/env`.
+Keep secrets out of that file because the shell exports those variables to
+every child process. `sync` clones with `--depth 1` unless `KBL_FULL_HISTORY=1`
+is set, borrowing objects from `KBL_MIRROR` when configured.

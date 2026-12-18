@@ -11,8 +11,7 @@ and `README.md` first.
 kbuildlab registers Linux kernel trees, builds them in a container, boots them
 under QEMU and attaches a debugger (`kbuildlab attach`, which drives gdb with the
 owner's gdb extension "gdbtools"; an LLDB counterpart, "lldbtools", is only
-designed so far, see `~/workspace/lldbtools/docs/design.md` on the owner's
-machine). The owner debugs early boot and wants the fullest possible debug
+designed so far, see the lldbtools design document). The owner debugs early boot and wants the fullest possible debug
 information at every stage, with gcc and clang alike.
 
 State as of 2026-12-11 (kbuildlab commit `e356cf2`):
@@ -115,8 +114,7 @@ State as of 2026-12-11 (kbuildlab commit `e356cf2`):
 - Commits follow the repository style (see `git log`); tests live in `tests/`
   and must pass (`tests/style.py` included); document user-visible behavior in
   `README.md`.
-- gdbtools lives in its own repository (`~/workspace/gdbtools` on the owner's
-  machine); changes there are separate commits.
+- gdbtools lives in its own repository; changes there are separate commits.
 
 ## Open design questions for the implementer
 
