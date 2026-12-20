@@ -19,6 +19,7 @@ LIST=0
 FIRST=0
 JSON=0
 FW_RELOCATED=0
+KERNEL_SCRIPTS=0
 declare -a REST=() PASS=()
 _usage() {
     cat <<USAGE
@@ -27,6 +28,7 @@ kbuildlab attach [TREE] [options] [-- GDB ARGS]
 
   --no-bootbreak|--raw   attach without running to _text (already-booted guest)
   --stop WHERE           text (default) | firmware | relocated | start_kernel
+  --kernel-scripts      load GDB's kernel Python scripts during RISC-V early attach
   --port|-p N            attach by gdb port; the tree is recovered from the
                          guest's own run state, so TREE may be omitted
   --list|-l              list live guests and exit; never prompts
@@ -79,6 +81,10 @@ while [[ $# -gt 0 ]]; do
             ;; # attach raw (no run-to-_text)
         --bootbreak)
             BOOTBREAK=1
+            shift
+            ;;
+        --kernel-scripts)
+            KERNEL_SCRIPTS=1
             shift
             ;;
         --stop)
@@ -216,6 +222,7 @@ fi
 # and the --json session the editor starts gdb from.
 if grep -qx 'CONFIG_CC_IS_CLANG=y' "$src/.config" 2>/dev/null; then
     _label="$(kbl_tree_label "$tree")"
+    [[ $KERNEL_SCRIPTS -eq 0 ]] || die "attach --kernel-scripts requires GDB; $_label attaches with LLDB"
     [[ $JSON -eq 0 ]] || die "attach --json describes a gdb session, and $_label is built with clang,
        which attaches with LLDB; the editor's adapter has no LLDB session yet"
     [[ $FW_RELOCATED -eq 0 ]] \
@@ -519,6 +526,12 @@ declare -a IEX=("set pagination off" "add-auto-load-safe-path $src" "cd $src"
     "set logging file $PWD/gdb.txt")
 if "$gdb" -nx -batch -ex 'show index-cache enabled' >/dev/null 2>&1; then
     IEX+=("set index-cache enabled on")
+fi
+if [[ $KERNEL_SCRIPTS -eq 1 ]]; then
+    IEX+=("set auto-load python-scripts on")
+elif [[ "$arch" == riscv64 && $BOOTBREAK -eq 1 && -f "$src/vmlinux-gdb.py" ]]; then
+    IEX+=("set auto-load python-scripts off")
+    say "kernel scripts deferred for RISC-V early attach (use --kernel-scripts to autoload)"
 fi
 declare -a ARGS=(-q)
 if [[ -n "$_binf" ]]; then

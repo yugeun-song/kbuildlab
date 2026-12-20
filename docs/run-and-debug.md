@@ -41,6 +41,7 @@ kbuildlab run [tree] [options] [-- QEMU ARGS]
 kbuildlab attach [tree] [options] [-- GDB ARGS]
   --no-bootbreak|--raw       attach to an already-booted guest, no run-to-_text
   --stop text|firmware|start_kernel   where to stop (default text = head.S _text)
+  --kernel-scripts           autoload GDB's kernel Python helpers in RISC-V early attach
   --port|-p N                attach by port; the tree comes from the guest's run state
   --list|-l                  list live guests and exit; never prompts
   --first                    with several matches take the lowest port (for scripts)
@@ -148,6 +149,12 @@ missing disk.
 When GDB supports its index cache, `attach` enables it before reading symbols.
 GDB indexes each kernel build the first time and reuses the build ID's index on
 later attaches. The cache uses GDB's standard XDG cache location.
+
+For RISC-V early stops, `attach` skips automatic Python scripts from ELF
+objects. The kernel's `vmlinux-gdb.py` resolves many DWARF constants before
+GDB connects. Use `--kernel-scripts` to load it at startup or
+`source scripts/gdb/vmlinux-gdb.py` from GDB after the stop. Kernel symbols and
+the explicitly loaded gdbtools commands are available at the initial stop.
 
 QEMU TCG supports hardware watchpoints in system emulation. Use a small,
 addressable object such as `watch -location system_state` and check that GDB
