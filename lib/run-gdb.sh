@@ -324,12 +324,11 @@ done < <(kbl_tree_keys "$tree" | grep -E '^GDBTOOLS_[A-Z0-9_]*$')
 # What an attached session does beyond arming it.  gdbtools does none of this
 # unless told, so the session that `attach` has always opened is stated here:
 # the memory guard, pwndbg's guards, the three context panels, the quiet page
-# scan, the arm64 disassembly guard, the shadow symbols, the KASLR slide applied
-# at the first virtual stop, the hidden catcher on the MMU crossing, and plain
-# breakpoints given their physical twins.  The environment and tree.conf win,
+# scan, the arm64 disassembly guard, shadow symbols, and plain breakpoints
+# given their physical twins.  The environment and tree.conf win,
 # and an empty value there (GDBTOOLS_PANELS=) turns that behaviour off.
 for _kv in SAFEMEM=auto PWNDBG_GUARDS=1 "PANELS=kgdb flow msysreg" EXPLORE_PAGES=off \
-    SAFERENDER=auto SHADOW=1 KASLR_APPLY=auto CROSSING=1 ADOPT=1; do
+    SAFERENDER=auto SHADOW=1 ADOPT=1; do
     _k="GDBTOOLS_${_kv%%=*}"
     [[ -n "${!_k+x}" ]] || export "$_k=${_kv#*=}"
 done
@@ -402,6 +401,15 @@ if [[ -r "$_st" ]]; then
         fi
     fi
 fi
+
+_kaslr_apply=auto
+_crossing=1
+if [[ "$arch" == riscv64 && "$_kaslr" == 0 ]]; then
+    _kaslr_apply=off
+    _crossing=0
+fi
+[[ -n "${GDBTOOLS_KASLR_APPLY+x}" ]] || export GDBTOOLS_KASLR_APPLY="$_kaslr_apply"
+[[ -n "${GDBTOOLS_CROSSING+x}" ]] || export GDBTOOLS_CROSSING="$_crossing"
 
 # A board whose kernel runs on a second CPU cluster (sifive_u: the E51, then the
 # U54s) shows each cluster to gdb as an inferior of its own, and only an

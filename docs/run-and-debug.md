@@ -155,6 +155,9 @@ objects. The kernel's `vmlinux-gdb.py` resolves many DWARF constants before
 GDB connects. Use `--kernel-scripts` to load it at startup or
 `source scripts/gdb/vmlinux-gdb.py` from GDB after the stop. Kernel symbols and
 the explicitly loaded gdbtools commands are available at the initial stop.
+When the run record shows that KASLR is off, a RISC-V attach also skips
+automatic slide detection and the internal MMU-crossing breakpoint. Session
+overrides in the environment or `tree.conf` still apply.
 
 QEMU TCG supports hardware watchpoints in system emulation. Use a small,
 addressable object such as `watch -location system_state` and check that GDB
