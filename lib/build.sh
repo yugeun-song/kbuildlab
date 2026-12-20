@@ -231,17 +231,24 @@ _cc_args() { # _cc_args TREE ARCH LLVM
     hf="$(kbl_tree_get "$1" HOSTCC_FLAGS)"
     src="$(kbl_tree_src "$1")"
     mk="$src/Makefile"
-    if grep -qx 'CONFIG_DEBUG_INFO=y' "$src/.config" 2>/dev/null \
-        && [[ ! " $kf " =~ [[:space:]]-g([0-3]|gdb[0-3]?)[[:space:]] ]]; then
-        kf="-g3${kf:+ $kf}"
+    if grep -qx 'CONFIG_DEBUG_INFO=y' "$src/.config" 2>/dev/null; then
+        if [[ ! " $kf " =~ [[:space:]]-g([0-3]|gdb[0-3]?)[[:space:]] ]]; then
+            kf="-g3${kf:+ $kf}"
+        fi
+        if ! grep -qx 'CONFIG_DEBUG_INFO_REDUCED=y' "$src/.config"; then
+            if [[ -n "$3" ]]; then
+                if [[ ! " $kf " =~ [[:space:]]-f((no-)?standalone-debug|(no-)?limit-debug-info)[[:space:]] ]]; then
+                    kf="$kf -fstandalone-debug"
+                fi
+            elif grep -q -- '-fno-var-tracking-assignments' "$mk" 2>/dev/null \
+                && [[ ! " $kf " =~ [[:space:]]-f((no-)?var-tracking-assignments|no-var-tracking)[[:space:]] ]]; then
+                kf="$kf -fvar-tracking-assignments"
+            fi
+        fi
     fi
     # Whether kbuildlab or the tree.conf asked for -g3, it means the macros too.
     if [[ -n "$3" && " $kf " =~ [[:space:]]-g(gdb)?3[[:space:]] && " $kf " != *" -fdebug-macro "* ]]; then
         kf="$kf -fdebug-macro"
-    fi
-    if [[ -z "$3" ]] && grep -q -- '-fno-var-tracking-assignments' "$mk" 2>/dev/null \
-        && [[ " $kf " != *" -fvar-tracking-assignments "* ]]; then
-        kf="${kf:+$kf }-fvar-tracking-assignments"
     fi
     if [[ -f "$mk" ]] && ! grep -q -- '-fno-PIE' "$mk" && [[ " $kf " != *" -fno-PIE "* ]]; then
         kf="${kf:+$kf }-fno-PIE"

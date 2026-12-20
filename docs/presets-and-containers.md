@@ -42,6 +42,10 @@ that require the other compiler (`CC_IS_GCC` vs `CC_IS_CLANG`) are reported as
 - **Complete debug information.** DWARF5 with `-g3` macro definitions, without
   reduction, splitting, or compression. `CONFIG_DEBUG_INFO_REDUCED` would add
   `-fno-var-tracking`, which causes `<optimized out>` on recoverable locals.
+  Full Clang builds add `-fstandalone-debug` for complete used type definitions.
+  Clang versions that support `-fextend-variable-liveness=all` can attempt to
+  keep more values available. Test it through `KCFLAGS` on the tree being
+  debugged because it can change the generated code and its runtime cost.
 - **Complete symbol tables.** `KALLSYMS_ALL`, no `STRIP_ASM_SYMS`, no
   `TRIM_UNUSED_KSYMS`, a linker map, and BTF for `drgn`, `bpftrace`, and CO-RE.
 - **Tracing.** `ftrace` and `function_graph` with return values, latency
@@ -86,17 +90,16 @@ that require the other compiler (`CC_IS_GCC` vs `CC_IS_CLANG`) are reported as
 
 ### What it does not
 
-Linux 6.12 supports only `-O2` or `-Os`, not `-O0` or `-Og`. At `-O2`, even
-with every option above enabled:
+The kernel's supported optimization levels are `-O2` and `-Os`. At `-O2`:
 
-- a local variable whose lifetime has ended has had its register reused, so
-  `<optimized out>` in gdb is accurate rather than a bug;
+- a variable may have no storage location at the current instruction because
+  the compiler removed it or reused its register;
 - `static inline` functions in headers do not appear in `nm`, kallsyms, ftrace,
   or BTF, surviving only as `DW_TAG_inlined_subroutine` in DWARF;
 - `.isra.N` compiler clones remain because the kernel offers no flag to disable
   them;
-- hand-written assembly entry paths maintain no frame-pointer chain, so
-  backtraces stop at the kernel entry boundary.
+- hand-written assembly entry paths may have no frame-pointer chain for GDB
+  to unwind.
 
 Self-tests and startup profilers (`FTRACE_STARTUP_TEST`,
 `RING_BUFFER_STARTUP_TEST`) stay off on purpose so the tracing infrastructure
