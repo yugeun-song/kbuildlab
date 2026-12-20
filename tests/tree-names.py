@@ -10,6 +10,7 @@ fetched."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -168,6 +169,29 @@ def main():
             check=True,
         )
         head = subprocess.check_output(["git", "-C", src, "rev-parse", "HEAD"], text=True).strip()
+        probe_bin = os.path.join(root, "probe-bin")
+        os.mkdir(probe_bin)
+        git_probe = os.path.join(probe_bin, "git")
+        git_calls = os.path.join(root, "git-calls")
+        with open(git_probe, "w") as f:
+            f.write('#!/bin/sh\nprintf "%s\\n" "$4" >>"$KBL_TEST_GIT_CALLS"\nexec "$KBL_TEST_GIT" "$@"\n')
+        os.chmod(git_probe, 0o755)
+        probe_env = dict(
+            env,
+            PATH=probe_bin + os.pathsep + env["PATH"],
+            KBL_TEST_GIT=shutil.which("git"),
+            KBL_TEST_GIT_CALLS=git_calls,
+        )
+        expect(probe_env, ["inspect", D, "--format", "commit"], 0, head)
+        with open(git_calls) as f:
+            check("formatted commit only queries the Git revision", f.read().splitlines() == ["rev-parse"])
+        rc, detail = run(env, "inspect", D, "--json")
+        inspected = json.loads(detail) if rc == 0 else {}
+        for key in ("describe", "dirty", "settings", "drivers"):
+            rc, value = run(env, "inspect", D, "--format", key)
+            decoded = json.loads(value) if rc == 0 and key in ("settings", "drivers") else value.strip()
+            expected = str(inspected.get(key)) if key == "dirty" else inspected.get(key)
+            check("inspect --format %s agrees with JSON" % key, rc == 0 and decoded == expected, value)
         image = os.path.join(src, "vmlinux")
         open(image, "w").close()
         os.utime(image, (100, 100))

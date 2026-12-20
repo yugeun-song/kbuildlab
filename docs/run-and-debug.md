@@ -40,7 +40,7 @@ kbuildlab run [tree] [options] [-- QEMU ARGS]
 
 kbuildlab attach [tree] [options] [-- GDB ARGS]
   --no-bootbreak|--raw       attach to an already-booted guest, no run-to-_text
-  --stop text|firmware|start_kernel   where to stop (default text = head.S _text)
+  --stop text|firmware|relocated|start_kernel   where to stop (default text = head.S _text)
   --kernel-scripts           autoload GDB's kernel Python helpers in RISC-V early attach
   --port|-p N                attach by port; the tree comes from the guest's run state
   --list|-l                  list live guests and exit; never prompts
@@ -157,7 +157,9 @@ GDB connects. Use `--kernel-scripts` to load it at startup or
 the explicitly loaded gdbtools commands are available at the initial stop.
 When the run record shows that KASLR is off, a RISC-V attach also skips
 automatic slide detection and the internal MMU-crossing breakpoint. Session
-overrides in the environment or `tree.conf` still apply.
+overrides in the environment or `tree.conf` still apply. With KASLR on, GDB
+can spend time resolving `kernel_map` from full debug information at the
+MMU crossing, before the first C breakpoint.
 
 QEMU TCG supports hardware watchpoints in system emulation. Use a small,
 addressable object such as `watch -location system_state` and check that GDB
@@ -520,6 +522,18 @@ as `firmware.conf` matches the registered state.
 `board_init_r`. Both modes load `SYMBOLS` via `fw-symbols` at the link address
 and again at the relocated address (`gd->reloc_off`).
 
+## Boot information
+
+`kbuildlab bootinfo [TREE] [--port N]` captures a booted guest over QMP. It uses
+the guest's matching `vmlinux`, requires a boot without KASLR, and prints the
+new snapshot directory under the tree's `bootinfo/` data directory. An arm64
+or riscv64 snapshot contains the device tree held by Linux as `booted.dtb` and
+`booted.dts`, including boots on an unedited tree. An x86_64 snapshot contains
+the setup header, EFI handoff metadata, and firmware e820 entries. It captures
+the EFI map and ACPI tables that the kernel still maps, and lists the size and
+capture status of each ACPI table. Use `iasl -d` on captured AML tables to read
+their source. ACPI or EFI data that the kernel has unmapped may be unavailable.
+
 ## The device tree
 
 QEMU generates the device tree for arm64 and riscv64 guests, and in a `uboot`
@@ -532,16 +546,6 @@ directory:
 - `custom`: the tree's own edited device tree;
 - `booted`: the tree the kernel actually received on the last boot with
   `custom`.
-
-`kbuildlab bootinfo [TREE] [--port N]` captures a booted guest over QMP. It uses
-the guest's matching `vmlinux`, requires a boot without KASLR, and prints the
-new snapshot directory under the tree's `bootinfo/` data directory. An arm64
-or riscv64 snapshot contains the device tree held by Linux as `booted.dtb` and
-`booted.dts`, including boots on an unedited tree. An x86_64 snapshot contains
-the setup header, EFI handoff metadata, and firmware e820 entries. It captures
-the EFI map and ACPI tables that the kernel still maps, and lists the size and
-capture status of each ACPI table. Use `iasl -d` on captured AML tables to read
-their source. ACPI or EFI data that the kernel has unmapped may be unavailable.
 
 ```
 kbuildlab dt [TREE] [--stage S] [--source|--json]   what is in force, stage paths, and summary

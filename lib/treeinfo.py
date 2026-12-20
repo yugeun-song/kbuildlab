@@ -522,8 +522,12 @@ def cmd_inspect(args):
         d = basic(tid)
         if key not in d or key == "problems":
             tdir = d["config"]
-            d = {k: conf_get(tdir, k) for k in conf_keys(tdir)} if key in conf_keys(tdir) else info(tid, deep=True)
-        v = d.get(key, d.get("settings", {}).get(key))
+            if key in conf_keys(tdir):
+                d = {key: conf_get(tdir, key)}
+            else:
+                deep = key in ("origin", "dirty", "data_size", "settings", "drivers")
+                d = info(tid, deep=deep, describe=key == "describe")
+        v = d.get(key)
         if v is None:
             return 1
         print(v if not isinstance(v, (dict, list)) else json.dumps(v))

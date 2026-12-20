@@ -125,11 +125,11 @@ completion covers commands, options, option values, registered trees,
 
 | Command | Purpose | Details |
 | --- | --- | --- |
-| `init`, `add`, `trees`, `inspect`, `get`/`set`/`unset`, `edit`, `mv`, `rm`, `prune` | Register, inspect, configure, and remove kernel trees | [Trees and configuration](docs/trees-and-config.md) |
+| `init`, `add`, `ls`/`trees`, `inspect`, `get`/`set`/`unset`, `edit`, `mv`, `rm`, `prune` | Register, inspect, configure, and remove kernel trees | [Trees and configuration](docs/trees-and-config.md) |
 | `sync`, `config`, `build`, `update` | Fetch sources, apply presets, build kernels and out-of-tree modules | [Presets and containers](docs/presets-and-containers.md) |
 | `tags` | Build `ctags`, `cscope`, `gtags`, `clangd`, and `kmx` indexes | [Indexing](docs/indexing.md) |
 | `run`, `attach`, `drgn`, `resume` | Boot QEMU guests and debug with gdb, LLDB, or drgn | [Running and debugging](docs/run-and-debug.md) |
-| `bootinfo` | Save the running kernel's device tree or x86 firmware tables | [Running and debugging](docs/run-and-debug.md#the-device-tree) |
+| `bootinfo` | Save the running kernel's device tree or x86 firmware tables | [Boot information](docs/run-and-debug.md#boot-information) |
 | `drivers`, `firmware`, `dt` | Trim unused hardware drivers, manage U-Boot firmware, inspect/edit device trees | [Running and debugging](docs/run-and-debug.md) |
 | `doctor`, `image`, `containers` | Check host tools, build container images, audit or clean containers | [Presets and containers](docs/presets-and-containers.md) |
 
@@ -151,7 +151,7 @@ completion covers commands, options, option values, registered trees,
 bin/kbuildlab             globals, usage, and command dispatch
 lib/common.sh             shared helpers: paths, tree resolution, run state, output
 lib/cmdline.sh            kernel command line assembly and KASLR option resolution
-lib/registry.sh           trees, inspect, add, get/set/unset, edit, mv, rm, prune
+lib/registry.sh           ls/trees, inspect, add, get/set/unset, edit, mv, rm, prune
                           (lib/treeinfo.py reads reported tree metadata)
 lib/build.sh              build container and toolchain; sync, config, build, module staging
                           (lib/softconfig.py applies the soft preset)
@@ -160,8 +160,8 @@ lib/tags.sh               tags: ctags, cscope, gtags, clangd, and kmx
 lib/update.sh             update orchestration
 lib/drivers.sh            driver trimming (lib/drivers.py reads Kconfig/Makefiles;
                           lib/drvlive.py scans booted guests; lib/guestpty.py drives console)
-lib/firmware.sh           global and per-tree firmware builds
-lib/dt.sh                 device trees (lib/fdt.py parses blobs; lib/dtcap.py captures from guest;
+lib/firmware.sh           global and per-tree firmware builds; GRUB EFI loader creation
+lib/dt.sh                 device trees and bootinfo (lib/fdt.py parses blobs; lib/dtcap.py captures from guest;
                           lib/live.py reads live kernels via QMP; lib/gdb-firmware.py follows firmware)
 lib/host.sh               doctor, image, containers
 lib/run-qemu.sh           run launcher (lib/qemufw.py finds OVMF descriptors;
@@ -170,7 +170,7 @@ lib/run-gdb.sh            attach for gdb and LLDB (lib/pwndbg-lldb-attach.py dri
 lib/run-drgn.sh           drgn launcher (lib/qmp.py talks QMP)
 lib/resume.sh             resume paused guests over QMP
 lib/cli.py                command option definitions for --help and Tab completion
-lib/index/                indexers: clangd.py, tagview.py, build_symbols.py, build_outputs.py
+lib/index/                shell drivers and Python analyzers for source indexes and build outputs
 boards/                   real SoC machine models for run --board
 containers/               OCI Containerfiles for default and legacy build images
 presets/                  debuggability presets, editor/clangd configs, and firmware presets
@@ -182,6 +182,12 @@ tests/                    standalone test scripts covering tree.conf, cli.py, ta
                           build outputs, drivers.py, fdt.py, dt/firmware refusals, rm/prune,
                           live guest runs (guest.py, dt-guest.py), and formatting/English (style.py)
 ```
+
+Shell scripts compose commands and manage their processes. Python code parses
+metadata, formats CLI output, and reads guest data. Keep related code together
+by feature, as in `lib/index/`. Shell completion scripts and code loaded by a
+debugger have their own entry points. The two `tree.conf` readers share
+fixtures in `tests/tree-conf-vectors.json`.
 
 ## Dependencies
 

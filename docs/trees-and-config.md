@@ -63,9 +63,12 @@ kbuildlab prune                             remove trees whose source is gone an
 
 `ls --no-trunc` prints full tree IDs, commit IDs, and configuration hashes.
 `ls --narrow` prints one block per tree, with distinct source and build commits.
-`ls -q` prints IDs only. `inspect TREE --format commit` prints the exact source
-commit, which you can pass to Git to check out the same revision. `sync`
-follows the kernel's `VERSION` branch or tag. `init --restore` checks out the
+`ls -q` prints IDs only. `ls --json` includes Git descriptions and separate
+`commit` and `build_commit` fields. For the exact source revision, use
+`inspect TREE --format commit`. It reads the revision without describing the
+commit, checking the worktree status, or measuring the tree's data directory.
+For the recorded build revision, use `inspect TREE --format build_commit`.
+`sync` follows the kernel's `VERSION` branch or tag. `init --restore` checks out the
 recorded commits of missing workspace dependencies such as Buildroot. Tab
 completion shows the kernel, compiler, commit, and configuration beside each
 tree ID or name.
