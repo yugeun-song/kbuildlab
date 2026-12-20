@@ -204,6 +204,17 @@ def main():
         expect(env, ["ls", "--no-trunc"], 0, D, head + "/" + built, "GNU gcc 12.3.0", by_id[D]["config_hash"])
         expect(env, ["inspect", D, "--format", "build_commit"], 0, built)
         expect(env, ["__complete", "attach", ""], 0, "GNU gcc 12.3.0", "commit " + head[:12])
+        for command, prefix, values in (
+            ("run", "", ["preset", "defconfig", C[:12], D[:12], E[:12]]),
+            ("attach", "pres", ["preset", "defconfig", C[:12], D[:12], E[:12]]),
+            ("attach", A[:4], [A[:12], "defconfig", C[:12], D[:12], E[:12]]),
+            ("attach", A[:13].upper(), [A[:13].upper() + A[13:], "defconfig", C[:12], D[:12], E[:12]]),
+            ("rm", "", [t[:12] for t in (A, B, C, D, E)]),
+        ):
+            rc, out = run(env, "__complete", command, prefix)
+            offered = [line.split("\t")[1] for line in out.splitlines() if line.startswith("tree\t")]
+            check("one candidate per tree for %s %r" % (command, prefix), rc == 0 and offered == values, out)
+        expect(env, ["__complete", "run", ""], 0, "tree\tpreset\t" + A[:12])
         expect(env, ["__complete", "ls", "--no-"], 0, "--no-trunc")
         expect(env, ["ls", "-q", "--no-trunc"], 0, D)
         os.utime(image, (2**31, 2**31))
@@ -215,6 +226,14 @@ def main():
         expect(env, ["trees"], 0, "NAME preset is also the NAME of " + A[:12])
         expect(env, ["inspect", A], 0, "NAME preset is also the NAME of " + C[:12])
         expect(env, ["get", "preset", "ARCH"], 1, "belongs to several trees")
+        expect(
+            env,
+            ["__complete", "run", ""],
+            0,
+            "tree\t" + A[:12] + "\tpreset",
+            "tree\t" + C[:12] + "\tpreset",
+            absent=("tree\tpreset\t",),
+        )
         with open(os.path.join(c, "tree.conf")) as f:
             conf = f.read()
         with open(os.path.join(c, "tree.conf"), "w") as f:

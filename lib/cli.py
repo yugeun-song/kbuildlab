@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import sys
+from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import treeinfo  # noqa: E402
@@ -796,8 +797,9 @@ def _values(kind, pos, cur):
     elif kind in ("tree", "treeid"):
         live = {os.path.realpath(t): len(g) for t, g in treeinfo.guests().items()}
         every = treeinfo.ids()
-        for t in every:
-            b = treeinfo.info(t, live, every=every, describe=False)
+        infos = [treeinfo.info(t, live, every=every, describe=False) for t in every]
+        names = Counter(b["name"] for b in infos)
+        for b in infos:
             g = live.get(os.path.realpath(b["config"]))
             desc = "  ".join(
                 x
@@ -815,9 +817,15 @@ def _values(kind, pos, cur):
                 if x
             )
             named = b["name"] if treeinfo.valid_name(b["name"]) else None
-            _emit("tree", b["label"], ("%s  " % named if named else "") + desc)
-            if kind == "tree" and named:
-                _emit("tree", named, "%s  %s" % (b["label"], desc))
+            label = b["label"]
+            id_match = bool(cur) and b["id"].startswith(cur.lower())
+            if kind == "tree" and named and names[named] == 1 and not id_match:
+                _emit("tree", named, "%s  %s" % (label, desc))
+            else:
+                if id_match:
+                    label = b["id"] if len(cur) > len(label) else label
+                    label = cur + label[len(cur) :]
+                _emit("tree", label, ("%s  " % named if named else "") + desc)
         if kind == "tree" and (cur.startswith(("/", ".", "~")) or not every):
             print("@dirs")
     elif kind == "dir":

@@ -70,8 +70,10 @@ commit, checking the worktree status, or measuring the tree's data directory.
 For the recorded build revision, use `inspect TREE --format build_commit`.
 `sync` follows the kernel's `VERSION` branch or tag. `init --restore` checks out the
 recorded commits of missing workspace dependencies such as Buildroot. Tab
-completion shows the kernel, compiler, commit, and configuration beside each
-tree ID or name.
+completion lists each registered tree once. It uses a valid, unique name
+with the ID in the description, or uses the ID when the name is unavailable,
+the command requires an ID, or you type an ID prefix. Each entry shows the
+kernel, compiler, commit, and configuration.
 
 `rm` and `mv` refuse to run while a guest of that tree is running. `rm --purge`
 prompts for confirmation unless `--yes` is passed. `SRC` is stored as an
