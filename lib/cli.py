@@ -158,12 +158,13 @@ COMMANDS = [
     Cmd(
         "trees",
         "every registered tree: name, compiler, kernel, commit, .config hash, build state, guests, source",
-        "[ls] [-q|--json|--narrow]",
+        "[ls] [-q|--json|--narrow|--no-trunc]",
         aliases=["ls"],
         opts=[
             Opt("-q", "IDs only, one per line"),
             Opt("--json", "everything known about each tree, as JSON"),
             Opt("--narrow", "one block per tree instead of a table row, for a terminal narrower than the table"),
+            Opt("--no-trunc", "show full tree IDs, commits and configuration hashes"),
         ],
     ),
     Cmd(
@@ -785,13 +786,22 @@ def _values(kind, pos, cur):
         live = {os.path.realpath(t): len(g) for t, g in treeinfo.guests().items()}
         every = treeinfo.ids()
         for t in every:
-            b = treeinfo.basic(t, every)
+            b = treeinfo.info(t, live, every=every, describe=False)
             g = live.get(os.path.realpath(b["config"]))
-            desc = "%s %s %s%s" % (
-                b["arch"] or "?",
-                b["ref"] or "",
-                b["src"] or "",
-                ("  %d guest%s" % (g, "s" if g > 1 else "")) if g else "",
+            desc = "  ".join(
+                x
+                for x in (
+                    b["arch"] or "?",
+                    b["release"] or b["version"] or b["ref"],
+                    treeinfo.display_cc(b),
+                    "commit " + b["commit"][:12] if b["commit"] else None,
+                    "built " + b["build_commit"][:12]
+                    if b["build_commit"] and b["build_commit"] != b["commit"]
+                    else None,
+                    "config " + b["config_hash"][:12] if b["config_hash"] else None,
+                    "%d guest%s" % (g, "s" if g > 1 else "") if g else None,
+                )
+                if x
             )
             named = b["name"] if treeinfo.valid_name(b["name"]) else None
             _emit("tree", b["label"], ("%s  " % named if named else "") + desc)

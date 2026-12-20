@@ -48,7 +48,8 @@ usage() {
 ${KBL_B}kbuildlab${KBL_0} -- register, build, boot and debug Linux kernel trees
 
 ${KBL_Y}Trees (any directory, any time):${KBL_0}
-  ${KBL_C}kbuildlab trees${KBL_0} [-q|--json|--narrow]      every registered tree: name, compiler,
+  ${KBL_C}kbuildlab trees${KBL_0} [-q|--json|--narrow|--no-trunc]
+                                            every registered tree: name, compiler,
                                             kernel, commit, .config hash, build
                                             state, running guests, source;
                                             --narrow prints one block per tree

@@ -279,6 +279,43 @@ def basic(tid, every=None):
     }
 
 
+def built_metadata(data, arch, image_mtime):
+    commit = compiler = None
+    if image_mtime is None:
+        return commit, compiler
+    for key in ("built-from", "built-with"):
+        path = os.path.join(data, key)
+        try:
+            value = _read(path) if os.stat(path).st_mtime_ns >= image_mtime else None
+        except OSError:
+            continue
+        if key == "built-from" and value and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value):
+            commit = value
+        elif key == "built-with" and value:
+            header, _, version = value.partition("\n")
+            if header == "arch %s" % arch and version and "\n" not in version:
+                compiler = version
+    return commit, compiler
+
+
+def compiler_label(text):
+    if not text:
+        return None
+    family = re.search(r"\b(clang|gcc)(?:-\d+)?\b", text, re.IGNORECASE)
+    if not family:
+        return None
+    version = re.search(r"\b\d+\.\d+(?:\.\d+)?\b", re.sub(r"\([^)]*\)", "", text[family.end() :]))
+    return family[1].lower() + ((" " + version[0]) if version else "")
+
+
+def display_cc(d):
+    label = d["build_cc"] or d["cc"]
+    if not label:
+        return "-"
+    family = "LLVM" if label.startswith("clang") else "GNU"
+    return "%s %s%s" % (family, label, " (config)" if d["built"] and not d["build_cc"] else "")
+
+
 def info(tid, live=None, deep=False, every=None, describe=True):
     d = basic(tid, every)
     tdir, src = d["config"], d["src"] or ""
@@ -307,9 +344,12 @@ def info(tid, live=None, deep=False, every=None, describe=True):
     d["describe"] = _git(src, "describe", "--tags", "--always") if git and describe else None
     vm = os.path.join(src, "vmlinux") if is_src else None
     try:
-        d["built"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(vm))) if vm else None
+        image_mtime = os.stat(vm).st_mtime_ns if vm else None
     except OSError:
-        d["built"] = None
+        image_mtime = None
+    d["built"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(image_mtime / 1e9)) if image_mtime else None
+    d["build_commit"], d["build_compiler"] = built_metadata(d["data"], arch, image_mtime)
+    d["build_cc"] = compiler_label(d["build_compiler"])
     d["config_present"] = bool(is_src and os.path.isfile(os.path.join(src, ".config")))
     d["config_hash"] = config_hash(os.path.join(src, ".config")) if is_src else None
     d["compiler"] = _config_value(os.path.join(src, ".config"), "CONFIG_CC_VERSION_TEXT") if is_src else None
@@ -343,8 +383,9 @@ def _age(stamp):
 
 def cmd_list(args):
     rows = ids()
+    long = "--no-trunc" in args
     if "-q" in args:
-        print("\n".join(label(t, rows) for t in rows))
+        print("\n".join(t if long else label(t, rows) for t in rows))
         return 0
     live = guests()
     full = "--json" in args
@@ -359,23 +400,27 @@ def cmd_list(args):
         print("no trees are registered (kbuildlab init DIR --arch ARCH, or kbuildlab add DIR)")
         return 0
     if "--narrow" in args:
-        _list_blocks(infos)
+        _list_blocks(infos, long)
         return 0
     head = ["ID", "NAME", "ARCH", "CC", "KERNEL", "REF", "COMMIT", "CONFIG", "BUILT", "GUESTS", "SOURCE"]
     table: list[list[str]] = []
     flagged: list[bool] = []
+    size = None if long else 12
     for d in infos:
         bad = bool(d["problems"])
+        commit = (d["commit"] or "-")[:size]
+        if d["build_commit"] and d["build_commit"] != d["commit"]:
+            commit += "/" + d["build_commit"][:size]
         table.append(
             [
-                d["label"],
+                d["id"] if long else d["label"],
                 d["name"] or "-",
                 d["arch"] or "?",
-                d["cc"] or "-",
+                display_cc(d),
                 d["release"] or d["version"] or "-",
                 d["ref"] or "-",
-                (d["commit"] or "-")[:12],
-                (d["config_hash"] or "-")[:12],
+                commit,
+                (d["config_hash"] or "-")[:size],
                 _age(d["built"]),
                 str(len(d["guests"])) if d["guests"] else "-",
                 d["src"] or "-",
@@ -428,15 +473,15 @@ def _home(path):
     return path
 
 
-def _list_blocks(infos):
+def _list_blocks(infos, long):
     for d in infos:
         print(
             "  ".join(
                 [
-                    c("1;31" if d["problems"] else "1", d["label"]),
+                    c("1;31" if d["problems"] else "1", d["id"] if long else d["label"]),
                     d["name"] or "-",
                     d["arch"] or "?",
-                    d["cc"] or "-",
+                    display_cc(d),
                     d["release"] or d["version"] or "-",
                 ]
             )
@@ -444,10 +489,11 @@ def _list_blocks(infos):
         built = c("32", d["built"]) if d["built"] else c("2", "-")
         if d["guests"]:
             built += "  " + c("33", "guests %d" % len(d["guests"]))
-        head = ([c("36", d["commit"][:12])] if d["commit"] else []) + ([d["ref"]] if d["ref"] else [])
+        head = ([c("36", d["commit"])] if d["commit"] else []) + ([d["ref"]] if d["ref"] else [])
         rows = [
             ("commit", "  ".join(head) or "-"),
-            ("config", c("36", d["config_hash"][:12]) if d["config_hash"] else "-"),
+            ("build commit", d["build_commit"] or "-"),
+            ("config", c("36", d["config_hash"][: None if long else 12]) if d["config_hash"] else "-"),
             ("built", built),
             ("source", _home(d["src"]) or "-"),
         ]
@@ -518,11 +564,13 @@ def cmd_inspect(args):
         ("arch", d["arch"] or "-"),
         ("source", d["src"] or "-"),
         ("commit", "%s  %s" % (d["commit"] or "-", git)),
+        ("build commit", d["build_commit"] or "-"),
         (
             "tracks",
             "%s (%s)%s" % (d["ref"] or "-", d["upstream"], ("  origin " + d["origin"]) if d.get("origin") else ""),
         ),
-        ("built", "%s%s" % (d["built"] or "no vmlinux", ("  " + d["compiler"]) if d["compiler"] else "")),
+        ("built", "%s  %s" % (d["built"] or "no vmlinux", display_cc(d))),
+        ("compiler", d["build_compiler"] or d["compiler"] or "-"),
         (".config", "sha256 %s" % d["config_hash"] if d["config_hash"] else "none"),
         ("drivers", dtext),
         ("boot", "%s  gdb :%s  qmp :%s" % (d["boot"], d["gdb_port"] or "-", d["qmp_port"] or "-")),

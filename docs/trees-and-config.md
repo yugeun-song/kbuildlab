@@ -40,17 +40,19 @@ A valid name uses up to 32 letters, digits, `.`, `_`, `+`, or `-`, does not
 start with `-`, does not match 4 to 16 hex digits (which would be parsed as an
 ID), and belongs to one tree at a time.
 
-`trees` displays `NAME`, the compiler recorded in `.config` under `CC` (such as
-`gcc 16.0.1` or `clang 21.1.8`), and the SHA-256 of `.config` under `CONFIG`.
-Two trees with different configurations therefore never look identical. Both
-`trees` and `inspect` flag duplicate names (from manual edits) and invalid
+`trees` displays the compiler recorded for `vmlinux` under `CC`, such as
+`GNU gcc 16.0.1` or `LLVM clang 21.1.8`. When an existing image has no current
+compiler record, `(config)` identifies a compiler read from `.config`. `CONFIG`
+shows the SHA-256 of the current `.config`. `COMMIT` shows the source checkout's
+commit. When the last recorded build is at a different commit, `COMMIT` shows
+`source/build`. `trees` and `inspect` flag duplicate names (from manual edits) and invalid
 names. When `kmx` has indexed the tree, `set` and `unset` forward the name to
 `kmx`, and `tags` forwards the name once it indexes the tree, so `kmx ls` shows
 the same `NAME`. `init` takes the target clone directory; the directory name is
 just a path, so two trees may use the same basename in different locations.
 
 ```
-kbuildlab trees [-q|--json|--narrow]        ID NAME ARCH CC KERNEL REF COMMIT CONFIG BUILT GUESTS SOURCE
+kbuildlab ls [--no-trunc|--narrow|--json|-q]
 kbuildlab inspect TREE [--json|--format KEY]
 kbuildlab add DIR [--arch A] [--llvm]       register an existing source (arch from .config)
 kbuildlab get|set|unset TREE KEY...         read or write tree.conf keys; edit opens tree.conf
@@ -59,10 +61,12 @@ kbuildlab rm ID [--purge] [--yes]           unregister; --purge also deletes the
 kbuildlab prune                             remove trees whose source is gone and orphaned data
 ```
 
-kbuildlab reads the kernel version, commit, build time, and running guests from
-the tree and the host on every call rather than storing them. `trees --narrow`
-prints each tree as a short block for narrow terminals. `trees -q` prints IDs
-only.
+`ls --no-trunc` prints full tree IDs, commit IDs, and configuration hashes.
+`ls --narrow` prints one block per tree, with distinct source and build commits.
+`ls -q` prints IDs only. `inspect TREE --format commit` prints just the exact
+source commit. `init --restore` uses the recorded source commits when cloning
+missing checkouts. Tab completion shows the kernel, compiler, commit, and
+configuration beside each tree ID or name.
 
 `rm` and `mv` refuse to run while a guest of that tree is running. `rm --purge`
 prompts for confirmation unless `--yes` is passed. `SRC` is stored as an

@@ -134,8 +134,8 @@ cmd_trees() {
     local a
     for a in "$@"; do
         case "$a" in
-            -q | --json | --narrow) ;;
-            *) die "trees: unknown option '$a' (trees [-q|--json|--narrow])" ;;
+            -q | --json | --narrow | --no-trunc) ;;
+            *) die "trees: unknown option '$a' (trees [-q|--json|--narrow|--no-trunc])" ;;
         esac
     done
     _treeinfo list "$@"
@@ -390,7 +390,7 @@ cmd_set() {
         [[ "$k" == NAME ]] && _kbl_check_name "$tree" "$v"
         _kbl_conf_set "$tree/tree.conf" "$k" "$v"
         ok "$(kbl_tree_label "$tree") $k=$v"
-        [[ "$k" == NAME ]] && _kmx_name "$tree"
+        if [[ "$k" == NAME ]]; then _kmx_name "$tree" || return; fi
     done
 }
 
@@ -413,7 +413,7 @@ cmd_unset() {
         [[ "$k" == SRC || "$k" == ARCH ]] && die "unset: a tree cannot be without $k"
         _kbl_conf_unset "$tree/tree.conf" "$k"
         ok "$(kbl_tree_label "$tree") $k unset"
-        [[ "$k" == NAME ]] && _kmx_name "$tree"
+        if [[ "$k" == NAME ]]; then _kmx_name "$tree" || return; fi
     done
 }
 

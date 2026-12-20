@@ -111,13 +111,15 @@ def main():
         check("trees header", head[:8] == ["ID", "NAME", "ARCH", "CC", "KERNEL", "REF", "COMMIT", "CONFIG"], listing)
         check("unnamed trees show '-'", a[1:2] == ["-"] and b[1:2] == ["-"], listing)
         check("no compiler version, no CC", a[3:4] == ["-"], listing)
-        check("clang in CC", row(listing, D[:12])[3:5] == ["clang", "21.1.8"], listing)
-        check("gcc in CC", row(listing, E[:12])[3:5] == ["gcc", "16.0.1"], listing)
+        check("LLVM in CC", row(listing, D[:12])[3:6] == ["LLVM", "clang", "21.1.8"], listing)
+        check("GNU in CC", row(listing, E[:12])[3:6] == ["GNU", "gcc", "16.0.1"], listing)
         check("one kernel version", a[4:5] == b[4:5] == ["7.4.0-rc5"], listing)
         check("different .config, different CONFIG", a[7:8] != b[7:8], listing)
         check("same .config, same CONFIG", a[7:8] == cc[7:8], listing)
 
         expect(env, ["set", A, "NAME=preset"], 0, "NAME=preset")
+        expect(env, ["set", A, "UEFI_ENTRY=0x1800000"], 0, "UEFI_ENTRY=0x1800000")
+        expect(env, ["unset", A, "UEFI_ENTRY"], 0, "UEFI_ENTRY unset")
         expect(env, ["set", B, "NAME=defconfig"], 0, "NAME=defconfig")
         expect(env, ["set", A, "NAME=preset"], 0, "NAME=preset")
         expect(env, ["set", C, "NAME=preset"], 1, "already belongs to " + A[:12])
@@ -147,6 +149,42 @@ def main():
             out[:400],
         )
         check("trees --json compiler", by_id.get(D, {}).get("cc") == "clang 21.1.8", out[:400])
+        src = by_id[D]["src"]
+        subprocess.run(["git", "init", "-q", src], check=True)
+        subprocess.run(["git", "-C", src, "add", "Makefile"], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                src,
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "kernel",
+            ],
+            check=True,
+        )
+        head = subprocess.check_output(["git", "-C", src, "rev-parse", "HEAD"], text=True).strip()
+        image = os.path.join(src, "vmlinux")
+        open(image, "w").close()
+        os.utime(image, (100, 100))
+        data_dir = by_id[D]["data"]
+        os.makedirs(data_dir)
+        built = "1" * 40
+        for name, value in (("built-from", built), ("built-with", "arch arm64\narm-linux-gnu-gcc 12.3.0")):
+            with open(os.path.join(data_dir, name), "w") as f:
+                f.write(value + "\n")
+        expect(env, ["ls", "--no-trunc"], 0, D, head + "/" + built, "GNU gcc 12.3.0", by_id[D]["config_hash"])
+        expect(env, ["inspect", D, "--format", "build_commit"], 0, built)
+        expect(env, ["__complete", "attach", ""], 0, "GNU gcc 12.3.0", "commit " + head[:12])
+        expect(env, ["__complete", "ls", "--no-"], 0, "--no-trunc")
+        expect(env, ["ls", "-q", "--no-trunc"], 0, D)
+        os.utime(image, (2**31, 2**31))
+        expect(env, ["inspect", D, "--format", "build_commit"], 1)
+        expect(env, ["ls"], 0, "LLVM clang 21.1.8 (config)", absent=("GNU gcc 12.3.0",))
 
         with open(os.path.join(c, "tree.conf"), "a") as f:
             f.write("NAME=preset\n")
