@@ -17,12 +17,17 @@ could not be read at all.
 """
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
+from pathlib import Path
 import re
+import shutil
 import socket
 import struct
+import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,6 +46,8 @@ GREETING_TIMEOUT = 3.0
 REPLY_TIMEOUT = 10.0
 WALK_LIMIT = 4096
 TREE_LIMIT = 4 << 20
+ACPI_LIMIT = 16 << 20
+ACPI_HEADER_SIZE = 36
 SHOWN = 8
 RAM = b"System RAM"
 NOTE_OWNER = b"GNU\0"
@@ -59,22 +66,27 @@ class Monitor:
             unix = isinstance(endpoint, str)
             self.sock = socket.socket(socket.AF_UNIX if unix else socket.AF_INET, socket.SOCK_STREAM)
             self.sock.settimeout(GREETING_TIMEOUT)
+            stream = None
             try:
                 self.sock.connect(endpoint)
-                self.stream = self.sock.makefile("rb")
-                json.loads(self.stream.readline())
+                stream = self.sock.makefile("rb")
+                json.loads(stream.readline())
+                self.stream = stream
+                self.sock.settimeout(REPLY_TIMEOUT)
+                self.ask("qmp_capabilities")
             except TimeoutError:
                 why = "each serves one client at a time, and another holds it (kbuildlab drgn?)"
             except (OSError, ValueError) as e:
                 why = str(e)
             else:
-                self.sock.settimeout(REPLY_TIMEOUT)
-                self.ask("qmp_capabilities")
                 return
+            if stream is not None:
+                stream.close()
             self.sock.close()
         raise Unread("its monitor does not answer: %s" % why)
 
     def close(self):
+        self.stream.close()
         self.sock.close()
         try:
             os.unlink(self.scratch)
@@ -164,14 +176,18 @@ def memblock(prog):
     return mapped, fdt.merged((b, s) for b, s, _ in regions(block.reserved))
 
 
-def held(prog):
+def held_blob(prog):
     at = prog["initial_boot_params"].value_()
     if not at:
         raise Unread("the kernel holds no device tree")
     magic, total = struct.unpack(">II", prog.read(at, 8))
     if magic != fdt.MAGIC or not fdt.HEADER < total <= TREE_LIMIT:
         raise Unread("what the kernel holds at %#x is not a device tree" % at)
-    return fdt.parse(prog.read(at, total))
+    return prog.read(at, total)
+
+
+def held(prog):
+    return fdt.parse(held_blob(prog))
 
 
 def spans(ranges):
@@ -229,12 +245,12 @@ def identify(prog, module, monitor, vmlinux):
     return module.build_id.hex()
 
 
-def check(args, out):
-    tree = fdt.load(args.tree)
+@contextmanager
+def running_kernel(args, scratch):
     endpoints = [args.qmp] if args.qmp else []
     if args.qmp_port:
         endpoints.append(("127.0.0.1", args.qmp_port))
-    monitor = Monitor(endpoints, args.scratch)
+    monitor = Monitor(endpoints, scratch)
     try:
         prog = drgn.Program()
         made = prog.extra_module("vmlinux", create=True)
@@ -242,6 +258,14 @@ def check(args, out):
         module.try_file(args.vmlinux, force=True)
         prog.add_memory_segment(0, 0xFFFFFFFFFFFFFFFF, monitor.read, False)
         build = identify(prog, module, monitor, args.vmlinux)
+        yield prog, monitor, build
+    finally:
+        monitor.close()
+
+
+def check(args, out):
+    tree = fdt.load(args.tree)
+    with running_kernel(args, args.scratch) as (prog, monitor, build):
         out.line("+", "running", "%s runs the kernel of %s (build %s)" % (args.guest, args.vmlinux, build[:12]))
 
         def its_tree():
@@ -320,8 +344,116 @@ def check(args, out):
         out.find("live memory", its_memory)
         if any(fdt.aside(tree)):
             out.find("live aside", its_regions)
-    finally:
-        monitor.close()
+
+
+def save_e820(prog, dest):
+    table = prog["e820_table_firmware"]
+    count = int(table.nr_entries)
+    if not 0 < count <= len(table.entries):
+        raise Unread("invalid firmware e820 entry count %d" % count)
+    with dest.open("w") as out:
+        out.write("start\tsize\ttype\n")
+        for i in range(count):
+            entry = table.entries[i]
+            out.write("%#x\t%#x\t%d\n" % (int(entry.addr), int(entry.size), int(entry.type)))
+
+
+def save_efi_map(prog, dest):
+    mapping = prog["efi"].memmap
+    start, end = int(mapping.map), int(mapping.map_end)
+    count, stride = int(mapping.nr_map), int(mapping.desc_size)
+    descriptor = prog.type("efi_memory_desc_t")
+    if not (start and drgn.sizeof(descriptor) <= stride and 0 < count <= WALK_LIMIT and end - start == count * stride):
+        raise Unread("the running kernel has no readable EFI memory map")
+    rows = ["type\tphysical_start\tvirtual_start\tpages\tattributes\n"]
+    for i in range(count):
+        entry = drgn.Object(prog, descriptor, address=start + i * stride)
+        rows.append(
+            "%d\t%#x\t%#x\t%d\t%#x\n"
+            % (int(entry.type), int(entry.phys_addr), int(entry.virt_addr), int(entry.num_pages), int(entry.attribute))
+        )
+    dest.write_text("".join(rows))
+
+
+def save_acpi(prog, dest):
+    root = prog["acpi_gbl_root_table_list"]
+    count = int(root.current_table_count)
+    if not 0 < count <= min(int(root.max_table_count), WALK_LIMIT):
+        raise Unread("no ACPI tables or invalid table count %d" % count)
+    remaining = ACPI_LIMIT
+    with (dest / "acpi.tsv").open("w") as out:
+        out.write("signature\taddress\tsize\tfile_or_reason\n")
+        for i in range(count):
+            item = root.tables[i]
+            signature = item.signature.ascii.to_bytes_()
+            if not re.fullmatch(rb"[A-Z0-9_]{4}", signature):
+                continue
+            name = signature.decode("ascii")
+            length, address = int(item.length), int(item.address)
+            reason = "not mapped by the running kernel"
+            if not ACPI_HEADER_SIZE <= length <= remaining:
+                reason = "invalid size or snapshot limit reached"
+            elif item.pointer:
+                remaining -= length
+                try:
+                    data = prog.read(int(item.pointer), length)
+                except drgn.FaultError:
+                    reason = "kernel mapping unreadable"
+                else:
+                    if data[:4] != signature or int.from_bytes(data[4:8], "little") != length:
+                        reason = "table header does not match the kernel descriptor"
+                    elif name != "FACS" and sum(data) % 256:
+                        reason = "table checksum does not match"
+                    else:
+                        reason = "%s-%d.dat" % (name, i)
+                        (dest / reason).write_bytes(data)
+            out.write("%s\t%#x\t%d\t%s\n" % (name, address, length, reason))
+
+
+def save_x86(prog, dest):
+    params = prog["boot_params"]
+    rsdp = "%#x" % int(params.acpi_rsdp_addr) if params.type_.has_member("acpi_rsdp_addr") else "unavailable"
+    (dest / "boot-params.txt").write_text(
+        "setup_header\n%s\n\nefi_info\n%s\n\nACPI RSDP: %s\n"
+        % (params.hdr.format_(integer_base=16), params.efi_info.format_(integer_base=16), rsdp)
+    )
+    save_e820(prog, dest / "e820.tsv")
+    if int(params.efi_info.efi_loader_signature):
+        try:
+            save_efi_map(prog, dest / "efi-memory.tsv")
+        except (Unread, LookupError, AttributeError, drgn.FaultError) as e:
+            print("bootinfo: EFI map unavailable: %s" % e, file=sys.stderr)
+    try:
+        save_acpi(prog, dest)
+    except (Unread, LookupError, AttributeError, drgn.FaultError) as e:
+        print("bootinfo: ACPI unavailable: %s" % e, file=sys.stderr)
+
+
+def capture(args):
+    parent = Path(args.output)
+    with tempfile.TemporaryDirectory(prefix="kbl-bootinfo-") as scratch:
+        with running_kernel(args, os.path.join(scratch, "page")) as (prog, _, build):
+            parent.mkdir(parents=True, exist_ok=True)
+            stage = Path(tempfile.mkdtemp(prefix=".%s-%s-" % (args.guest, build[:12]), dir=parent))
+            dest = stage.with_name(stage.name[1:])
+            try:
+                if args.capture == "x86_64":
+                    save_x86(prog, stage)
+                else:
+                    dtb = stage / "booted.dtb"
+                    blob = held_blob(prog)
+                    fdt.parse(blob)
+                    dtb.write_bytes(blob)
+                    subprocess.run(
+                        ["dtc", "-q", "-I", "dtb", "-O", "dts", "-o", str(stage / "booted.dts"), str(dtb)],
+                        check=True,
+                        timeout=15,
+                    )
+                stage.rename(dest)
+            except BaseException:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise
+    print(dest)
 
 
 def main(argv):
@@ -329,10 +461,32 @@ def main(argv):
     ap.add_argument("--qmp")
     ap.add_argument("--qmp-port", type=int)
     ap.add_argument("--vmlinux", required=True)
-    ap.add_argument("--tree", required=True)
-    ap.add_argument("--scratch", required=True)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--tree")
+    mode.add_argument("--capture", choices=("arm64", "riscv64", "x86_64"))
+    ap.add_argument("--scratch")
+    ap.add_argument("--output")
     ap.add_argument("--guest", default="the guest")
     args = ap.parse_args(argv)
+    if args.capture:
+        if not args.output:
+            ap.error("--capture needs --output")
+        try:
+            capture(args)
+        except (
+            Unread,
+            OSError,
+            ValueError,
+            LookupError,
+            drgn.FaultError,
+            fdt.FdtError,
+            subprocess.SubprocessError,
+        ) as e:
+            print("bootinfo: %s" % e, file=sys.stderr)
+            return 1
+        return 0
+    if not args.scratch:
+        ap.error("--tree needs --scratch")
     out = Findings()
     try:
         check(args, out)

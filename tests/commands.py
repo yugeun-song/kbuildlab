@@ -94,6 +94,9 @@ def main():
         open(empty, "w").close()
 
         expect(env, ["dt", "--bogus"], 1, "unknown option")
+        expect(env, ["bootinfo", "--port", "65536"], 1, "invalid port")
+        expect(env, ["bootinfo", ARM], 1, "no live guest")
+        expect(env, ["firmware", "grub-efi"], 1, "pass one output path")
         expect(env, ["dt", ARM, "--stage"], 1, "--stage needs a name")
         expect(env, ["dt", ARM, "--stage", "nope"], 1, "no stage 'nope'")
         expect(env, ["dt", "show", ARM, "extra"], 1, "neither a registered tree nor expected here")

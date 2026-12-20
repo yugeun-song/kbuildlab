@@ -1,4 +1,4 @@
-_FW_ACTIONS="show update build own global check"
+_FW_ACTIONS="show update build own global check grub-efi"
 
 _fw_describe() { git -C "$1" describe --tags --always --dirty 2>/dev/null || echo "-"; }
 _fw_built() { if [[ -f "$1" ]]; then date -r "$1" '+%Y-%m-%d %H:%M'; else echo "-"; fi; }
@@ -408,6 +408,31 @@ _fw_update_one() { # _fw_update_one TREE
     _fw_build_now 0
 }
 
+_fw_grub_efi() (
+    local out="$1" tmp
+    command -v grub-mkstandalone >/dev/null 2>&1 || die "firmware grub-efi: install grub-mkstandalone and its x86_64-efi modules"
+    [[ ! -e "$out" && ! -L "$out" ]] || die "firmware grub-efi: $out already exists"
+    tmp="$(mktemp -d -p "$(dirname -- "$out")" .kbl-grub.XXXXXX)" || die "firmware grub-efi: cannot create a directory beside $out"
+    trap 'rm -rf -- "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cat >"$tmp/grub.cfg" <<'EOF' || exit 1
+insmod part_gpt
+insmod fat
+if regexp --set=1:root '^\(([^)]+)\)' "$cmdpath"; then
+    if ! regexp ',' "$root"; then
+        set root="$root,gpt1"
+    fi
+    configfile /grub.cfg
+fi
+EOF
+    grub-mkstandalone -O x86_64-efi -o "$tmp/BOOTX64.EFI" \
+        "boot/grub/grub.cfg=$tmp/grub.cfg" \
+        || die "firmware grub-efi: grub-mkstandalone failed (above)"
+    [[ -s "$tmp/BOOTX64.EFI" ]] || die "firmware grub-efi: no EFI loader was generated"
+    ln -T -- "$tmp/BOOTX64.EFI" "$out" || die "firmware grub-efi: cannot write $out"
+    ok "built        $out"
+)
+
 cmd_firmware() {
     local all=0 fresh=0 action=show t rc=0
     local -a words=()
@@ -434,6 +459,10 @@ cmd_firmware() {
     fi
     [[ "$action" == build || $fresh -eq 0 ]] || die "firmware $action: --fresh belongs to firmware build"
     case "$action" in
+        grub-efi)
+            [[ $all -eq 0 && ${#words[@]} -eq 1 ]] || die "firmware grub-efi: pass one output path"
+            _fw_grub_efi "${words[0]}"
+            ;;
         show)
             [[ $all -eq 0 && ${#words[@]} -le 1 ]] || die "firmware: kbuildlab firmware [TREE]"
             _fw_show "${words[@]+"${words[@]}"}"

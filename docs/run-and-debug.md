@@ -143,6 +143,20 @@ than kbuildlab; they take a tree ID and query `kbuildlab inspect` for paths.
 back. Without the required disk image, a firmware boot stops and names the
 missing disk.
 
+### Breakpoints and watchpoints
+
+When GDB supports its index cache, `attach` enables it before reading symbols.
+GDB indexes each kernel build the first time and reuses the build ID's index on
+later attaches. The cache uses GDB's standard XDG cache location.
+
+QEMU TCG supports hardware watchpoints in system emulation. Use a small,
+addressable object such as `watch -location system_state` and check that GDB
+reports `Hardware watchpoint`. A software watchpoint can single-step the guest,
+which is expensive over the remote connection. `show breakpoint condition-evaluation`
+reports whether GDB can evaluate breakpoint conditions on the target. When it
+evaluates a condition on the host, every hit crosses the remote connection.
+Place such a breakpoint at a less frequently executed location if possible.
+
 ## Several guests of one tree
 
 `run` advances to a free port when the default port is busy, so running several
@@ -253,6 +267,8 @@ keys are only added, never renamed. Recorded fields include:
   (`KBL_BOARD`);
 - firmware load address, firmware image (`KBL_FIRMWARE`), attached device tree,
   and device tree load address (`KBL_DTB`, `KBL_DTB_ADDR`);
+- kernel ELF build ID (`KBL_VMLINUX_BUILD_ID`) when available. `attach`
+  checks it before loading kernel symbols;
 - KASLR state, SSH port, and effective kernel command line (which firmware
   boots pass internally rather than on QEMU's command line);
 - QMP port and Unix socket;
@@ -471,7 +487,13 @@ kbuildlab firmware build [TREE...|--all]    build the source as checked out or e
 kbuildlab firmware check [TREE...|--all]    check that image, source, settings, and fragments agree
 kbuildlab firmware own [TREE]               register the tree's own firmware.conf and boot that
 kbuildlab firmware global [TREE]            boot the global firmware again
+kbuildlab firmware grub-efi OUTPUT          build a standalone x86_64 EFI loader for EFI_LOADER
 ```
+
+`grub-efi` uses the host's `grub-mkstandalone` and its `x86_64-efi` modules. The
+result loads `/grub.cfg` from its EFI partition, or from partition 1 of its disk
+when the firmware identifies only the disk. Set `EFI_LOADER`
+to the result for a UEFI disk boot. The command writes a new, unsigned loader.
 
 `kbuildlab update` updates the firmware of the trees being updated; `firmware
 update` runs that step alone. `run` refuses any firmware image that does not
@@ -500,6 +522,16 @@ directory:
 - `custom`: the tree's own edited device tree;
 - `booted`: the tree the kernel actually received on the last boot with
   `custom`.
+
+`kbuildlab bootinfo [TREE] [--port N]` captures a booted guest over QMP. It uses
+the guest's matching `vmlinux`, requires a boot without KASLR, and prints the
+new snapshot directory under the tree's `bootinfo/` data directory. An arm64
+or riscv64 snapshot contains the device tree held by Linux as `booted.dtb` and
+`booted.dts`, including boots on an unedited tree. An x86_64 snapshot contains
+the setup header, EFI handoff metadata, and firmware e820 entries. It captures
+the EFI map and ACPI tables that the kernel still maps, and lists the size and
+capture status of each ACPI table. Use `iasl -d` on captured AML tables to read
+their source. ACPI or EFI data that the kernel has unmapped may be unavailable.
 
 ```
 kbuildlab dt [TREE] [--stage S] [--source|--json]   what is in force, stage paths, and summary

@@ -198,6 +198,16 @@ src="$(kbl_tree_src "$tree")" || exit 1
 vmlinux="$src/vmlinux"
 [[ -f "$vmlinux" ]] || die "no vmlinux at $vmlinux
        build it first: kbuildlab build $(kbl_tree_label "$tree")"
+if [[ -r "${_r_sf:-}" ]]; then
+    _built_id="$(kbl_state_get "$_r_sf" KBL_VMLINUX_BUILD_ID)"
+    if [[ -n "$_built_id" ]]; then
+        _symbols_id="$(kbl_elf_build_id "$vmlinux")" || _symbols_id=""
+        if [[ -n "$_symbols_id" && "$_built_id" != "$_symbols_id" ]]; then
+            die "attach: $vmlinux has build ID $_symbols_id, but this guest started with $_built_id
+       restart the guest or restore its matching vmlinux before setting breakpoints"
+        fi
+    fi
+fi
 
 # A kernel built with clang attaches with LLDB, pwndbg's LLDB mode when it is
 # installed, until lldbtools brings gdbtools to LLDB.  The .config says which
@@ -334,6 +344,11 @@ if [[ -r "$_st" ]]; then
     _bmode="$(sed -n 's/^KBL_BOOT=//p' "$_st" | head -1)"
     _bla="$(sed -n 's/^KBL_LOADADDR=//p' "$_st" | head -1)"
     _kaslr="$(sed -n 's/^KBL_KASLR=//p' "$_st" | head -1)"
+    if [[ "$_bmode" == uefi && $BOOTBREAK -eq 1 && -z "$_bla${GDBTOOLS_ENTRY_PA:-}" ]]; then
+        die "attach: this UEFI guest recorded no UEFI_ENTRY for an early kernel stop
+       use --raw to attach at the current instruction, or set UEFI_ENTRY to the
+       measured physical kernel image base and restart the guest"
+    fi
     if [[ ("$_bmode" == uboot || "$_bmode" == uefi) && -n "$_bla" ]]; then
         # `_bla` is the image base -- where the firmware lands _text.  gdbtools shifts
         # it to the ELF entry (startup_64) itself when the two differ (newer x86), so
@@ -502,6 +517,9 @@ fi
 # added to any init file.
 declare -a IEX=("set pagination off" "add-auto-load-safe-path $src" "cd $src"
     "set logging file $PWD/gdb.txt")
+if "$gdb" -nx -batch -ex 'show index-cache enabled' >/dev/null 2>&1; then
+    IEX+=("set index-cache enabled on")
+fi
 declare -a ARGS=(-q)
 if [[ -n "$_binf" ]]; then
     ARGS+=(-nx)
@@ -539,7 +557,7 @@ fi
 if [[ -n "$FWSYM" && $BOOTBREAK -eq 0 ]]; then
     ARGS+=(-ex "source ${KBL_REPO}/lib/gdb-firmware.py" -ex "fw-symbols $FWSYM")
     [[ $FW_RELOCATED -eq 1 ]] && ARGS+=(-ex "fw-relocated")
-elif [[ -n "$FWSYM" ]]; then
+elif [[ -n "$FWSYM" && -z "$tool" ]]; then
     ARGS+=(-ex "add-symbol-file $FWSYM -o 0")
 fi
 # Default: run straight to the kernel's very first instruction (head.S _text),
@@ -553,16 +571,6 @@ _bootbreak=0
     ARGS+=(-ex "kearly bootbreak")
     _bootbreak=1
 }
-# The firmware symbols above sit where u-boot is LINKED: 0 on arm64, RAM base +
-# text_offset on riscv64, the very address its booti later moves the kernel to.  It
-# relocates itself to the top of DRAM, so they never describe the running firmware
-# anyway.  What they do describe, once the run-to-_text has landed inside the kernel,
-# is kernel memory: a register reading 0 renders as `_start`, the riscv entry resolves
-# to two `_start`s, and a context panel of kernel registers comes back labelled with
-# bootloader names.  So they are dropped for a KERNEL stop, by file name since the
-# link address differs per arch, and kept for a FIRMWARE one (--stop firmware clears
-# BOOTBREAK above, the only mode where the pre-kernel stages are being debugged).
-[[ $_bootbreak -eq 1 && -n "$FWSYM" ]] && ARGS+=(-ex "remove-symbol-file $FWSYM")
 # --stop start_kernel: from _text, run on to start_kernel (gdbtools applies the
 # KASLR slide as the high-VA symbol is reached).
 [[ -n "$STOP_AT" ]] && ARGS+=(-ex "break $STOP_AT" -ex "continue")

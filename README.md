@@ -129,6 +129,7 @@ completion covers commands, options, option values, registered trees,
 | `sync`, `config`, `build`, `update` | Fetch sources, apply presets, build kernels and out-of-tree modules | [Presets and containers](docs/presets-and-containers.md) |
 | `tags` | Build `ctags`, `cscope`, `gtags`, `clangd`, and `kmx` indexes | [Indexing](docs/indexing.md) |
 | `run`, `attach`, `drgn`, `resume` | Boot QEMU guests and debug with gdb, LLDB, or drgn | [Running and debugging](docs/run-and-debug.md) |
+| `bootinfo` | Save the running kernel's device tree or x86 firmware tables | [Running and debugging](docs/run-and-debug.md#the-device-tree) |
 | `drivers`, `firmware`, `dt` | Trim unused hardware drivers, manage U-Boot firmware, inspect/edit device trees | [Running and debugging](docs/run-and-debug.md) |
 | `doctor`, `image`, `containers` | Check host tools, build container images, audit or clean containers | [Presets and containers](docs/presets-and-containers.md) |
 
@@ -143,8 +144,6 @@ completion covers commands, options, option values, registered trees,
   firmware, and device trees.
 - [Presets and containers](docs/presets-and-containers.md): debuggability
   presets, architecture constraints, container images, and runtime checks.
-- [Firmware debugging proposal](docs/proposal-firmware-debug.md): open roadmap
-  for kbuildlab-managed OpenSBI, U-Boot, and GRUB debugging.
 
 ## Layout
 

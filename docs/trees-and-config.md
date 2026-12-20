@@ -63,10 +63,12 @@ kbuildlab prune                             remove trees whose source is gone an
 
 `ls --no-trunc` prints full tree IDs, commit IDs, and configuration hashes.
 `ls --narrow` prints one block per tree, with distinct source and build commits.
-`ls -q` prints IDs only. `inspect TREE --format commit` prints just the exact
-source commit. `init --restore` uses the recorded source commits when cloning
-missing checkouts. Tab completion shows the kernel, compiler, commit, and
-configuration beside each tree ID or name.
+`ls -q` prints IDs only. `inspect TREE --format commit` prints the exact source
+commit, which you can pass to Git to check out the same revision. `sync`
+follows the kernel's `VERSION` branch or tag. `init --restore` checks out the
+recorded commits of missing workspace dependencies such as Buildroot. Tab
+completion shows the kernel, compiler, commit, and configuration beside each
+tree ID or name.
 
 `rm` and `mv` refuse to run while a guest of that tree is running. `rm --purge`
 prompts for confirmation unless `--yes` is passed. `SRC` is stored as an
@@ -138,8 +140,9 @@ RAM are refused. Other machines must set both addresses plus `RAM_BASE` (hex)
 for the same bounds check. `UBOOT_FDTADDR` sets where U-Boot loads an attached
 device tree; `UBOOT_FDTADDR` is always required and is checked against the
 kernel, initramfs, and RAM bounds. `DT_DIR` sets where the tree's own device
-tree sources live. A UEFI boot requires `UEFI_ENTRY`, the physical base address
-chosen by the EFI stub; measure this value rather than assuming it.
+tree sources live. Set `UEFI_ENTRY` to the measured physical kernel image base
+when you want GDB to stop at the first kernel instruction after UEFI. You can
+boot, resume, or `attach --raw` without that setting.
 
 `run` passes `-nodefaults` and attaches every device explicitly:
 

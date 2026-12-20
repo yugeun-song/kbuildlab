@@ -824,6 +824,41 @@ _dt_check() {
     return $rc
 }
 
+cmd_bootinfo() {
+    local tree="" port="" selected=0 qmp qmp_port vmlinux arch
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --port | -p)
+                port="${2:?bootinfo: --port needs a number}"
+                [[ "$port" =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || die "bootinfo: invalid port '$port'"
+                selected=1
+                shift 2
+                ;;
+            -*) die "bootinfo: unknown option '$1'" ;;
+            *)
+                [[ -z "$tree" ]] || die "bootinfo: pass one tree"
+                tree="$(kbl_tree "$1")" || return 1
+                shift
+                ;;
+        esac
+    done
+    if [[ -z "$tree" && $selected -eq 0 ]]; then
+        tree="$(kbl_tree "")" || return 1
+    fi
+    kbl_pick_guest bootinfo "$tree" "$port" "$selected" 0 0 || return 1
+    kbl_row_fields "$KBL_GUEST_ROW"
+    [[ -n "$_r_sf" && -n "$_r_tree" ]] || die "bootinfo: run this guest with kbuildlab first"
+    [[ "$_r_kaslr" == 0 ]] || die "bootinfo: this guest must have been started without KASLR"
+    qmp="$(kbl_state_get "$_r_sf" KBL_QMP_SOCK)"
+    qmp_port="$(kbl_state_get "$_r_sf" KBL_QMP_PORT)"
+    [[ -n "$qmp$qmp_port" ]] || die "bootinfo: the guest has no QMP monitor (--no-qmp)"
+    vmlinux="$(kbl_tree_src "$_r_tree")/vmlinux"
+    arch="$(kbl_state_get "$_r_sf" KBL_ARCH)"
+    [[ -f "$vmlinux" ]] || die "bootinfo: no $vmlinux"
+    python3 "$KBL_REPO/lib/live.py" ${qmp:+--qmp "$qmp"} ${qmp_port:+--qmp-port "$qmp_port"} \
+        --vmlinux "$vmlinux" --capture "$arch" --guest "$_r_port" --output "$(kbl_tree_data "$_r_tree")/bootinfo"
+}
+
 cmd_dt() {
     local action=show boot="" board="" stage="" source=0 json=0 yes=0 tree=""
     local -a words=()

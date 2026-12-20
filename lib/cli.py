@@ -35,7 +35,7 @@ TREE_NOTE = (
     "or a path inside its source; omitted, the current tree."
 )
 ID_NOTE = "TREE is a tree's ID or a unique prefix of it; a path is not accepted here."
-FW_ACTIONS = ("show", "update", "build", "check", "own", "global")
+FW_ACTIONS = ("show", "update", "build", "check", "own", "global", "grub-efi")
 FW_ACTION_DESC = {
     "show": "show which firmware each tree boots through",
     "update": "fetch firmware source and build it",
@@ -43,6 +43,7 @@ FW_ACTION_DESC = {
     "check": "verify the firmware image matches source and settings",
     "own": "give a tree its own firmware.conf",
     "global": "switch a tree back to the global firmware",
+    "grub-efi": "assemble an x86_64 EFI loader from the installed GRUB modules",
 }
 DT_ACTIONS = ("show", "edit", "apply", "rebase", "detach", "reset", "diff", "probe", "check")
 DT_ACTION_DESC = {
@@ -362,7 +363,7 @@ COMMANDS = [
     Cmd(
         "firmware",
         "the firmware a tree boots through: kbuildlab's global one, or the tree's own",
-        "[show|update|build|check|own|global] [TREE...|--all] [--fresh]",
+        "[show|update|build|check|own|global] [TREE...|--all] [--fresh] | grub-efi OUTPUT",
         args=["fwarg*"],
         notes=[
             TREE_NOTE,
@@ -376,6 +377,7 @@ COMMANDS = [
             "own registers a firmware of the tree's own, described in firmware.conf beside its "
             "tree.conf with SRC and BUILD stated: it is checked and built first, and the tree boots it "
             "only while that file stays as it was registered. global goes back.",
+            "grub-efi writes a new x86_64 EFI loader for EFI_LOADER using the host's GRUB modules.",
         ],
         opts=[
             Opt("--all", "the firmware of every registered tree whose BOOT is uboot"),
@@ -594,6 +596,14 @@ COMMANDS = [
             Opt("--list|-l", "list live guests and exit"),
             Opt("--first", "with several matches, take the lowest port instead of asking"),
         ],
+    ),
+    Cmd(
+        "bootinfo",
+        "save the running kernel's hardware description",
+        "[TREE] [--port N]",
+        args=["tree"],
+        opts=[Opt("--port|-p", "pick the guest by its gdb port", "N", "port")],
+        notes=["Use a booted kbuildlab guest with QMP and without KASLR. Prints the new snapshot directory."],
     ),
     Cmd(
         "resume",
@@ -884,6 +894,9 @@ def _values(kind, pos, cur):
         actions = FW_ACTIONS if kind == "fwarg" else DT_ACTIONS
         descs = FW_ACTION_DESC if kind == "fwarg" else DT_ACTION_DESC
         act = pos[0] if pos and pos[0] in actions else None
+        if act == "grub-efi":
+            print("@files")
+            return
         if not pos:
             for a in actions:
                 _emit("value", a, descs.get(a, ""))

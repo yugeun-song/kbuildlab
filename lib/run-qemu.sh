@@ -424,6 +424,7 @@ USAGE
     image_rel="$(kbl_tree_get "$tree" KERNEL_IMAGE_REL)"
     [[ -n "$image_rel" ]] || die "$tree/tree.conf states no KERNEL_IMAGE_REL"
     image="$src/$image_rel"
+    _vmlinux_build_id="$(kbl_elf_build_id "$src/vmlinux")" || _vmlinux_build_id=""
     [[ -f "$image" ]] || die "no kernel image at $image
        build it first: kbuildlab build $(kbl_tree_label "$tree")"
 
@@ -1029,34 +1030,18 @@ USAGE
     # the two lines into /etc/init.d/rcS and /etc/profile.d), and the two halves
     # together are what make it reach the processes that would otherwise trap.
     # v4.6-arm64/tree.conf carries the measured before/after and what still escapes.
-    # What can safely travel every path.  A direct boot hands the string to execve as
-    # one argument and would take anything, but the same string also has to survive
-    # `setenv bootargs '<it>'` in a generated u-boot script and a `linux <it>` line in
-    # a generated grub.cfg -- neither of which is a shell, and neither of which has an
-    # escape for the character that ends its own quoting.  A single quote would end
-    # the u-boot argument early and let the rest of the value run as u-boot COMMANDS;
-    # a newline would do the same in both.  Refuse those here, where the value is
-    # still identifiable, instead of producing a guest that boots with a truncated
-    # command line and no indication of it.
     _cmdline_ok() { # _cmdline_ok VALUE SOURCE
-        # Neither destination is a shell, and neither has an escape for the character
-        # that ends its own quoting -- so the answer is to refuse the character, here,
-        # where the value can still be named.  u-boot's hush ends a single-quoted
-        # argument at the next `'` and then parses the rest as COMMANDS; grub treats
-        # `;` as a command separator and expands `$NAME` before the kernel ever sees
-        # the line, so a value with a `$` in it reaches the guest silently rewritten
-        # while the run state records what was asked for.  Both were reproduced.
+        [[ "$1" != *[$'\n\r']* ]] || die "$2 contains a newline, which cannot be written into the run state"
+        if [[ "$BOOT" == uefi ]]; then
+            case "$1" in
+                *\'* | *'"'* | *\\*) die "$2 contains a quote or backslash unsupported in a UEFI kernel argument" ;;
+            esac
+            return 0
+        fi
         case "$1" in
             *\'*) die "$2 contains a single quote.  u-boot's 'setenv bootargs' argument ends
        at that quote and the rest is run as u-boot commands: $1" ;;
-            *'"'*) die "$2 contains a double quote, which grub.cfg does not quote: $1" ;;
-            *';'*) die "$2 contains a semicolon, which ends the grub.cfg 'linux' line and
-       makes the rest a separate grub command: $1" ;;
-            *'$'*) die "$2 contains a '\$'.  grub substitutes \$NAME before the kernel sees the
-       line, so the guest would boot with something other than this: $1" ;;
-            *'`'*) die "$2 contains a backquote: $1" ;;
-            *[$'\n\r']*) die "$2 contains a newline, which splits both the u-boot script and
-       the grub.cfg into extra commands: $1" ;;
+            *'"'* | *';'* | *'$'* | *'`'*) die "$2 contains quoting or shell syntax unsupported in a $BOOT boot: $1" ;;
         esac
     }
     # The tree's words first, then this run's.  kaslr and nokaslr are left out of
@@ -1352,15 +1337,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
                 bd="$(kbl_tree_path "$tree" "${bd:-boot/esp.img}")"
                 [[ -f "$bd" ]] || die "no ESP disk: $bd -- build it first with your workspace's firmware/build-esp.sh (not shipped with kbuildlab; see README)"
             fi
-            # Where the EFI stub puts the kernel's image base.  It is not the boot
-            # protocol's 0x1000000: the stub allocates, and the trees here measured
-            # 0x1800000.  Stated per tree, because a wrong one is a debugger
-            # calibrated to an address the kernel never runs at.
-            la="$(kbl_tree_get "$tree" UEFI_ENTRY)"
-            [[ -n "$la" ]] || die "boot uefi: state UEFI_ENTRY (the image base the EFI stub chooses) in
-       $tree/tree.conf.  Measure it once: boot with --boot uefi --no-kaslr, attach,
-       and read _text's physical address from \`kearly status\`."
-            _loadaddr="$la"
+            _loadaddr="$(kbl_tree_get "$tree" UEFI_ENTRY)"
             command -v mcopy >/dev/null 2>&1 || die "mtools (mcopy) required for boot uefi"
             if [[ "$ROOT" == disk ]]; then
                 _bdisk="$_sdboot"
@@ -1385,11 +1362,15 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
             # palette whose color0 is not the background.  On its own serial terminal
             # grub answers a color_normal write with ESC[m, which clears it.
             _gc="$(mktemp -p "$_statedir" "kbl-tmp-${PORT}.XXXXXX")"
+            _cmdline_ok "$append" "the kernel command line"
+            read -r -a _grub_args <<<"$append"
             {
                 [[ "$console" =~ ^ttyS([0-9]+)$ ]] \
                     && printf 'serial --unit=%s\nterminal_output serial\nset color_normal=$color_normal\n' "${BASH_REMATCH[1]}"
-                printf 'search --no-floppy --set=root --file /vmlinuz\n'
-                printf 'linux /vmlinuz %s\n' "$append"
+                printf 'if [ ! -f /vmlinuz ]; then search --no-floppy --set=root --file /vmlinuz; fi\n'
+                printf 'linux /vmlinuz'
+                printf " '%s'" "${_grub_args[@]}"
+                printf '\n'
                 [[ -n "$INITRD" ]] && printf 'initrd /rootfs.cpio.gz\n'
                 printf 'boot\n'
             } >"$_gc"
@@ -1781,6 +1762,7 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
             "KBL_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         )
         [[ -n "$_loadaddr" ]] && rec+=("KBL_LOADADDR=$_loadaddr")
+        [[ -n "$_vmlinux_build_id" ]] && rec+=("KBL_VMLINUX_BUILD_ID=$_vmlinux_build_id")
         [[ $NET -eq 1 ]] && rec+=("KBL_SSH_PORT=$SSHPORT")
         [[ $QMP -eq 1 ]] && rec+=("KBL_QMP_PORT=$QMPPORT" "KBL_QMP_SOCK=$qmpsock")
         [[ $persist_ok -eq 1 ]] && rec+=("KBL_PERSIST=$persist_disk")
@@ -1830,6 +1812,9 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
         fi
     fi
     [[ "$ROOT" == disk ]] && say "root         disk $_sdboot (PARTUUID $_puuid)"
+    if [[ "$BOOT" == uefi && -z "$_loadaddr" && $RUN -eq 0 ]]; then
+        say "debug        UEFI_ENTRY is unset: use attach --raw or resume the guest"
+    fi
     [[ -z "$_owned" ]] || say "memory       $MEM, the size the tree's own device tree states"
     [[ -z "$_ownedsmp" ]] || say "cpus         $SMP, the number the tree's own device tree states"
     if [[ -n "$_dtb" && "$BOOT" == uboot ]]; then

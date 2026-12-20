@@ -133,6 +133,7 @@ ${KBL_Y}Run and debug:${KBL_0}
                                             --stop firmware|relocated debugs U-Boot);
                                             a clang-built tree attaches with LLDB
   ${KBL_C}kbuildlab drgn${KBL_0}   [TREE] [--qmp-port N]    attach drgn over QMP
+  ${KBL_C}kbuildlab bootinfo${KBL_0} [TREE] [--port N]       save the running kernel's hardware description
   ${KBL_C}kbuildlab resume${KBL_0} [TREE] [--port N]        resume a guest a dead debugger left paused
 
 ${KBL_Y}Host:${KBL_0}
@@ -293,6 +294,7 @@ _kbl_lock() {
         run) cmd_run "$@" ;;
         attach) cmd_attach "$@" ;;
         drgn) cmd_drgn "$@" ;;
+        bootinfo) cmd_bootinfo "$@" ;;
         resume) cmd_resume "$@" ;;
         trees | ls) cmd_trees "$@" ;;
         inspect) cmd_inspect "$@" ;;

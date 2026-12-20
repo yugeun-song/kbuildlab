@@ -662,6 +662,11 @@ kbl_statedir() {
     printf '%s\n' "$d"
 }
 
+kbl_elf_build_id() {
+    [[ -f "$1" ]] && command -v readelf >/dev/null 2>&1 || return 1
+    LC_ALL=C readelf -n -- "$1" 2>/dev/null | awk '!found && $1 == "Build" && $2 == "ID:" {print $3; found=1}'
+}
+
 # The gdb port a running qemu-system process carries, or nothing.  Read from
 # /proc, never from a state file: a process is the only first-hand evidence that
 # a guest is alive, and the state file can outlive it.
