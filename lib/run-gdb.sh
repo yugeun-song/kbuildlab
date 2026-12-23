@@ -20,6 +20,7 @@ FIRST=0
 JSON=0
 FW_RELOCATED=0
 KERNEL_SCRIPTS=0
+FULL_SYMBOLS=0
 declare -a REST=() PASS=()
 _usage() {
     cat <<USAGE
@@ -29,6 +30,8 @@ kbuildlab attach [TREE] [options] [-- GDB ARGS]
   --no-bootbreak|--raw   attach without running to _text (already-booted guest)
   --stop WHERE           text (default) | firmware | relocated | start_kernel
   --kernel-scripts      load GDB's kernel Python scripts during RISC-V early attach
+  --full-symbols         read a riscv64 vmlinux itself, with its macros and assembler
+                         labels: over 6 GB of memory (default: a copy without them)
   --port|-p N            attach by gdb port; the tree is recovered from the
                          guest's own run state, so TREE may be omitted
   --list|-l              list live guests and exit; never prompts
@@ -85,6 +88,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --kernel-scripts)
             KERNEL_SCRIPTS=1
+            shift
+            ;;
+        --full-symbols)
+            FULL_SYMBOLS=1
             shift
             ;;
         --stop)
@@ -287,6 +294,20 @@ if [[ -n "$gdb" ]]; then
     kbl_gdb_python "$gdb" || die "the stated gdb '$gdb' has no working Python"
 else
     gdb="$(kbl_gdb "$arch")" || exit 1
+fi
+
+# A riscv64 vmlinux takes gdb over 6 GB, so gdb gets a copy without the two parts
+# that cost it (lib/gdb-symbols.py).  The kernel's gdb scripts are found from the
+# directory of the file gdb loads, so links beside the copy lead to them.
+if [[ "$arch" == riscv64 && $FULL_SYMBOLS -eq 0 ]]; then
+    _symdir="$(kbl_tree_data "$tree")/gdb"
+    say "symbols      $_symdir/vmlinux, without macros and assembler labels (--full-symbols keeps them)"
+    _why="$(python3 "$KBL_REPO/lib/gdb-symbols.py" "$vmlinux" "$_symdir/vmlinux" 2>&1)" \
+        || die "attach: the copy of vmlinux for gdb could not be written: $_why
+       --full-symbols reads vmlinux itself, which takes over 6 GB of memory"
+    ln -sfn "$src/scripts" "$_symdir/scripts" && ln -sfn "$src/vmlinux-gdb.py" "$_symdir/vmlinux-gdb.py" \
+        || die "attach: the links to the kernel's gdb scripts could not be made in $_symdir"
+    vmlinux="$_symdir/vmlinux"
 fi
 
 # gdbtools, if it is installed, is what makes symbols work before the MMU is on.

@@ -166,7 +166,8 @@ lib/dt.sh                 device trees and bootinfo (lib/fdt.py parses blobs; li
 lib/host.sh               doctor, image, containers
 lib/run-qemu.sh           run launcher (lib/qemufw.py finds OVMF descriptors;
                           lib/winsize.py forwards terminal resizes over virtio-serial)
-lib/run-gdb.sh            attach for gdb and LLDB (lib/pwndbg-lldb-attach.py drives pwndbg-lldb)
+lib/run-gdb.sh            attach for gdb and LLDB (lib/pwndbg-lldb-attach.py drives pwndbg-lldb;
+                          lib/gdb-symbols.py writes the riscv64 symbols gdb reads)
 lib/run-drgn.sh           drgn launcher (lib/qmp.py talks QMP)
 lib/resume.sh             resume paused guests over QMP
 lib/cli.py                command option definitions for --help and Tab completion

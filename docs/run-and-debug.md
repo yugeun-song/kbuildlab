@@ -42,6 +42,7 @@ kbuildlab attach [tree] [options] [-- GDB ARGS]
   --no-bootbreak|--raw       attach to an already-booted guest, no run-to-_text
   --stop text|firmware|relocated|start_kernel   where to stop (default text = head.S _text)
   --kernel-scripts           autoload GDB's kernel Python helpers in RISC-V early attach
+  --full-symbols             read a riscv64 vmlinux with its macros and assembler labels
   --port|-p N                attach by port; the tree comes from the guest's run state
   --list|-l                  list live guests and exit; never prompts
   --first                    with several matches take the lowest port (for scripts)
@@ -150,10 +151,19 @@ When GDB supports its index cache, `attach` enables it before reading symbols.
 GDB indexes each kernel build the first time and reuses the build ID's index on
 later attaches. The cache uses GDB's standard XDG cache location.
 
+A riscv64 `vmlinux` takes GDB over 6 GB of memory: the assembler keeps its local
+labels there, about 60 million symbols, and GDB reads all macros of a source file
+with the file's first symbol. `attach` therefore gives GDB a copy without the
+labels and without `.debug_macro` (`lib/gdb-symbols.py`), written to
+`~/.local/share/kbuildlab/trees/<ID>/gdb/` on the first attach after a build.
+Addresses, types, variables and lines are the same. Macros such as `PAGE_SIZE`
+are unknown to GDB in such a session. `--full-symbols` reads `vmlinux` itself.
+
 For RISC-V early stops, `attach` skips automatic Python scripts from ELF
 objects. The kernel's `vmlinux-gdb.py` resolves many DWARF constants before
 GDB connects. Use `--kernel-scripts` to load it at startup or
-`source scripts/gdb/vmlinux-gdb.py` from GDB after the stop. Kernel symbols and
+`python sys.path.insert(0, "scripts/gdb")` and then
+`source scripts/gdb/vmlinux-gdb.py` in GDB after the stop. Kernel symbols and
 the explicitly loaded gdbtools commands are available at the initial stop.
 When the run record shows that KASLR is off, a RISC-V attach also skips
 automatic slide detection and the internal MMU-crossing breakpoint. Session
