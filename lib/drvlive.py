@@ -58,9 +58,7 @@ def power_off(guest):
             return 0
         if time.monotonic() > guest.deadline:
             raise RuntimeError("timed out waiting for the guest to power off")
-    _, status = os.waitpid(guest.pid, 0)
-    guest.status = os.waitstatus_to_exitcode(status)
-    return guest.status
+    return guest.wait()
 
 
 def cmd_boot(a):
@@ -101,11 +99,12 @@ def cmd_boot(a):
                     "--out",
                     a.walk,
                 ],
+                timeout=max(0.001, guest.deadline - time.monotonic()),
             )
             rc = r.returncode
         if power_off(guest) != 0:
             rc = rc or 1
-    except RuntimeError as e:
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
         print("drvlive: %s" % e, file=sys.stderr)
         print("\n".join(guest.text.splitlines()[-20:]), file=sys.stderr)
         rc = 1
@@ -120,6 +119,7 @@ def cmd_boot(a):
 def cmd_walk(a):
     import drgn
     import live
+    import qmp
     from drgn import cast, container_of
     from drgn.helpers.linux.list import list_for_each_entry
 
@@ -138,8 +138,8 @@ def cmd_walk(a):
                     try:
                         self.ask("memsave", val=address, size=PAGE, filename=self.scratch, **{"cpu-index": cpu})
                         with open(self.scratch, "rb") as f:
-                            data = f.read()
-                    except OSError as e:
+                            data = f.read(PAGE + 1)
+                    except qmp.CommandError as e:
                         last = str(e)
                         continue
                     if len(data) == PAGE:
@@ -148,8 +148,9 @@ def cmd_walk(a):
                         return data
             raise drgn.FaultError("qemu does not read %#x of the kernel's memory (%s)" % (address, last), address)
 
-    mon = Reader([("127.0.0.1", a.qmp_port)], a.scratch)
+    mon = None
     try:
+        mon = Reader([("127.0.0.1", a.qmp_port)], a.scratch)
         prog = drgn.Program()
         made = prog.extra_module("vmlinux", create=True)
         module = made[0] if isinstance(made, tuple) else made
@@ -242,7 +243,8 @@ def cmd_walk(a):
         print("drvlive: the guest's driver core is not read: %s" % e, file=sys.stderr)
         return 2
     finally:
-        mon.close()
+        if mon is not None:
+            mon.close()
 
 
 def main(argv):

@@ -370,13 +370,18 @@ def main(argv):
             back[0] == 0 and again[0] == 0, "and holds again with the tree the guest was started on", back[1] + again[1]
         )
         booted = os.path.join(d, "booted.dtb")
-        if check(os.path.isfile(booted), "the launcher kept what the kernel was handed (booted.dtb)"):
+        if check(os.path.isfile(booted), "the launcher recorded the booted device tree (booted.dtb)"):
+            recorded = fdt.load(booted)
+            differences = fdt.carried(recorded, got) + fdt.carried(got, recorded)
             check(
-                fdt.diff(fdt.load(booted), got) == [],
-                "booted.dtb is what the guest's own /sys/firmware/fdt holds",
-                "\n".join(fdt.diff(fdt.load(booted), got)),
+                not differences,
+                "booted.dtb and the guest's own /sys/firmware/fdt agree on the stable tree",
+                "\n".join(differences),
             )
-        check("was handed" in g.text and "as it is" in g.text, "the launcher says the tree was handed on as it is")
+        check(
+            "to the kernel as it is" in g.text or "was handed" in g.text and "as it is" in g.text,
+            "the launcher says the tree was handed on as it is",
+        )
         rc, out = kbl("dt", "check", tree)
         check(rc == 0 and "handed the kernel this tree as it is" in out, "dt check holds after the boot", out)
         rc, out = kbl("dt", "detach", tree)

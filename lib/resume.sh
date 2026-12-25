@@ -86,34 +86,21 @@ qmpport="$(kbl_state_get "$_r_sf" KBL_QMP_PORT)"
 [[ -n "$qmpport" ]] || die "resume: the guest on :$PORT was started without a QMP monitor
        (--no-qmp), and the gdbstub cannot be asked to resume it from out here."
 
-state="$(kbl_qmp_runstate "$_r_sf")"
+[[ "$(kbl_state_get "$_r_sf" KBL_QEMU_PID)" == "$_r_pid" &&
+"$(kbl_proc_starttime "$_r_pid")" == "$_r_start" ]] \
+    || die "resume: the guest on :$PORT changed or exited during discovery"
+
 dbg="$(kbl_gdb_attached "$PORT" "$_r_pid" "$(kbl_qemu_gdb_bind "$_r_pid")")"
-say "guest        ${_r_name:-?} on :$PORT -- runstate ${state:-unknown}, debugger $dbg"
-
-case "$state" in
-    running)
-        say "resume       nothing to do; it is already running"
-        exit 0
-        ;;
-    prelaunch)
-        die "resume: this guest has never been started -- it is frozen at its reset
-       vector by 'run' itself, which is what --run or a debugger's first continue
-       is for.  Resuming it here would skip the stop you asked for."
-        ;;
-esac
-
+say "guest        ${_r_name:-?} on :$PORT -- debugger $dbg"
 case "$dbg" in
-    attached*)
-        [[ $FORCE -eq 1 ]] || die "resume: :$PORT still has a debugger attached, so this guest is
-       paused on purpose.  Resuming behind it leaves that debugger believing it
-       holds a stopped guest.  Continue or detach there instead, or --force."
-        warn "resume: resuming under an attached debugger (--force); it will disagree"
+    -) ;;
+    *)
+        [[ $FORCE -eq 1 ]] || die "resume: the debugger on :$PORT is $dbg.
+       Detach it or wait for it to finish, or use --force."
+        warn "resume: proceeding with debugger status '$dbg' (--force)"
         ;;
 esac
 
-out="$(python3 "${KBL_REPO}/lib/qmp.py" --port "$qmpport" --timeout 5 cont 2>&1)" \
-    || die "resume: QMP refused: $out"
-
-state="$(kbl_qmp_runstate "$_r_sf")"
-say "resume       runstate now ${state:-unknown}"
-[[ "$state" == running ]] || warn "resume: it did not reach 'running'; something else is holding it"
+out="$(python3 -I "${KBL_REPO}/lib/qmp.py" --port "$qmpport" --peer-pid "$_r_pid" --timeout 5 resume 2>&1)" \
+    || die "resume: QMP could not confirm the guest is running: $out"
+say "resume       $out"

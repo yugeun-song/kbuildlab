@@ -60,22 +60,27 @@ class Monitor(threading.Thread):
         if self.mode == "silent":
             time.sleep(0.5)
             return
-        stream = conn.makefile("rb")
-        for line in stream:
-            msg = json.loads(line)
-            if self.mode == "events":
-                conn.sendall(b'{"event": "RESUME", "timestamp": {"seconds": 1, "microseconds": 2}}\r\n')
-            if msg["execute"] == "pmemsave":
-                self.reads += 1
-                if self.step:
-                    self.step(self.reads, self.memory)
-                if self.mode == "error":
-                    conn.sendall(b'{"error": {"class": "GenericError", "desc": "Invalid addr"}}\r\n')
-                    continue
-                a = msg["arguments"]
-                with open(a["filename"], "wb") as f:
-                    f.write(bytes(self.memory[a["val"] : a["val"] + a["size"]]))
-            conn.sendall(b'{"return": {}}\r\n')
+        with conn.makefile("rb") as stream:
+            for line in stream:
+                msg = json.loads(line)
+                if self.mode == "events":
+                    conn.sendall(b'{"event": "RESUME", "timestamp": {"seconds": 1, "microseconds": 2}}\r\n')
+                if msg["execute"] == "pmemsave":
+                    self.reads += 1
+                    if self.step:
+                        self.step(self.reads, self.memory)
+                    if self.mode == "error":
+                        self.reply(conn, msg, error={"class": "GenericError", "desc": "Invalid addr"})
+                        continue
+                    a = msg["arguments"]
+                    with open(a["filename"], "wb") as f:
+                        f.write(bytes(self.memory[a["val"] : a["val"] + a["size"]]))
+                self.reply(conn, msg, **{"return": {}})
+
+    def reply(self, conn, request, **reply):
+        if "id" in request:
+            reply["id"] = request["id"]
+        conn.sendall(json.dumps(reply).encode() + b"\r\n")
 
     def close(self):
         self.stop = True
@@ -108,7 +113,7 @@ def capture(tmp, memory, *options, step=None, mode="", timeout="6"):
         r = subprocess.run(
             [
                 sys.executable,
-                "-I",
+                "-IB",
                 DTCAP,
                 "--qmp",
                 sock,
@@ -132,7 +137,7 @@ def capture(tmp, memory, *options, step=None, mode="", timeout="6"):
     if os.path.exists(out):
         with open(out, "rb") as f:
             data = f.read()
-    left = [n for n in os.listdir(tmp) if n.endswith(".part")]
+    left = [n for n in os.listdir(tmp) if n.endswith(".part") or n.startswith(".kbl-dt-")]
     return r.returncode, data, mon.reads, left, r.stderr
 
 

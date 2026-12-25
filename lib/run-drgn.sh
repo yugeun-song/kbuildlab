@@ -29,7 +29,7 @@ kbuildlab drgn [TREE] [options] [-- DRGN ARGS]
                      'attach' uses, and what the run state is keyed on
   --qmp-port N       pick it by its QMP port instead
   --tcp              connect over the QMP TCP port rather than the unix socket.
-                     Reachable from elsewhere, but drgn cannot read vmcoreinfo
+                     The port binds to loopback. drgn cannot read vmcoreinfo
                      over TCP, so the guest is no longer identified as Linux
                      unless you pass --vmcoreinfo yourself
   --wait [SECONDS]   a guest that has not booted far enough cannot be identified,
@@ -70,7 +70,8 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --wait) if [[ "${2:-}" =~ ^[0-9]+$ ]]; then
-            WAIT="$2"
+            [[ ${#2} -le 9 ]] || die "drgn: --wait is too large"
+            WAIT=$((10#$2))
             shift 2
         else
             WAIT=300
@@ -101,9 +102,6 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-command -v drgn >/dev/null 2>&1 || die "drgn is not installed
-       Arch: pacman -S drgn   others: pip install drgn"
-
 # --------------------------------------------------------------- which guest
 _want_tree=""
 if [[ -n "${REST[0]:-}" ]]; then
@@ -112,20 +110,17 @@ elif [[ $PORT_SET -eq 0 && $QMPPORT_SET -eq 0 ]]; then
     _want_tree="$(kbl_tree "" 2>/dev/null)" || _want_tree=""
 fi
 
-# A QMP port names a guest only through the run state, so it resolves to the gdb
-# port everything else is keyed on before discovery starts.
 if [[ $QMPPORT_SET -eq 1 ]]; then
-    _sd="$(kbl_statedir)" || exit 1
+    QMPPORT="$(kbl_port "$QMPPORT")" || die "drgn: the QMP port must be between 1 and 65535"
     _found=""
-    for _f in "$_sd"/kbl-run-*.env; do
-        [[ -r "$_f" ]] || continue
-        [[ "$(kbl_state_get "$_f" KBL_QMP_PORT)" == "$QMPPORT" ]] || continue
-        _found="$(kbl_state_get "$_f" KBL_GDB_PORT)"
+    while IFS= read -r _row; do
+        kbl_row_fields "$_row"
+        [[ -n "$_r_sf" && "$(kbl_state_get "$_r_sf" KBL_QMP_PORT)" == "$QMPPORT" ]] || continue
+        _found="$_r_port"
         break
-    done
-    [[ -n "$_found" ]] || die "drgn: no run recorded QMP port $QMPPORT.  'kbuildlab drgn --list'
-       shows what is live; a guest started with --no-qmp has no QMP port at all."
-    if [[ $PORT_SET -eq 1 && "$PORT" != "$_found" ]]; then
+    done < <(kbl_instances)
+    [[ -n "$_found" ]] || die "drgn: no live guest recorded QMP port $QMPPORT. Use 'kbuildlab drgn --list'."
+    if [[ $PORT_SET -eq 1 && "$(kbl_port "$PORT")" != "$_found" ]]; then
         die "drgn: --qmp-port $QMPPORT belongs to the guest on gdb port $_found, not $PORT"
     fi
     PORT="$_found"
@@ -136,6 +131,9 @@ kbl_pick_guest drgn "$_want_tree" "$PORT" "$PORT_SET" "$FIRST" "$LIST"
 _rc=$?
 [[ $_rc -eq 2 ]] && exit 0
 [[ $_rc -eq 0 ]] || exit $_rc
+
+command -v drgn >/dev/null 2>&1 || die "drgn is not installed
+       Arch: pacman -S drgn   others: pip install drgn"
 
 kbl_row_fields "$KBL_GUEST_ROW"
 PORT="$_r_port"
@@ -165,7 +163,10 @@ qmpport="$(kbl_state_get "$_r_sf" KBL_QMP_PORT)"
 
 if [[ $TCP -eq 1 ]]; then
     [[ -n "$qmpport" ]] || die "drgn: --tcp, but that run recorded no QMP TCP port"
-    addr="localhost:$qmpport"
+    [[ $WAIT -eq 0 ]] || die "drgn: --wait requires the Unix monitor for automatic kernel identification"
+    addr="127.0.0.1:$qmpport"
+    _status="$(python3 -I "${KBL_REPO}/lib/qmp.py" --port "$qmpport" --peer-pid "$_r_pid" --timeout 3 query-status 2>&1)" \
+        || die "drgn: QMP is unavailable: $_status"
 else
     [[ -n "$qmpsock" && -S "$qmpsock" ]] || die "drgn: the QMP unix socket this run recorded is gone
        (${qmpsock:-none recorded}).  --tcp uses the TCP port instead, at the cost
@@ -186,40 +187,43 @@ fi
 # session is about to ask.  QMP's runstate cannot answer it: measured on
 # upstream-arm64, a guest held at start_kernel and one held at a late breakpoint
 # both read `debug`, and only the second is readable.
-# 1, 0, or empty when the monitor could not be reached at all.
 _identify() {
-    [[ $TCP -eq 0 && -S "$qmpsock" ]] || return 0
-    timeout 10 drgn --qemu "$qmpsock" --no-default-symbols \
-        -e 'import drgn; print(1 if prog.flags & drgn.ProgramFlags.IS_LINUX_KERNEL else 0)' \
-        2>/dev/null | tail -1
+    local output
+    if ! output="$(timeout --kill-after=1 "$1" drgn --qemu "$qmpsock" --no-default-symbols \
+        -e 'import drgn; print("KBL_KERNEL=%d" % bool(prog.flags & drgn.ProgramFlags.IS_LINUX_KERNEL))' 2>&1)"; then
+        printf '%s\n' "$output"
+        return 1
+    fi
+    if [[ "$output" =~ (^|$'\n')KBL_KERNEL=([01])($|$'\n') ]]; then
+        printf '%s\n' "${BASH_REMATCH[2]}"
+        return 0
+    fi
+    printf 'unexpected kernel identification output: %s\n' "$output"
+    return 1
 }
-_ident="$(_identify)"
+_ident=""
+if [[ $TCP -eq 0 ]]; then
+    _probe=10
+    if [[ $WAIT -gt 0 ]]; then
+        _end=$((SECONDS + WAIT))
+        ((_probe <= WAIT)) || _probe="$WAIT"
+    fi
+    _ident="$(_identify "$_probe")" \
+        || die "drgn: QMP kernel identification failed or timed out${_ident:+: $_ident}"
+fi
 
-# --wait exists because there is no second chance: drgn builds its Program at
-# connect, so a session opened before the note is written never re-identifies,
-# and set_qemu_qmp cannot be called again to fix it -- it opens a second
-# connection while holding the first, and the monitor serves one client, so it
-# blocks for ever (measured: the process sits in unix_stream_read_generic with
-# two socket fds).  Waiting out here is the only place the retry can happen.
 if [[ "$_ident" == 0 && $WAIT -gt 0 ]]; then
     say "waiting      for the guest to publish its vmcoreinfo note (up to ${WAIT}s, Ctrl-C to stop)"
-    _end=$((SECONDS + WAIT))
-    _said=0
-    while [[ $SECONDS -lt $_end ]]; do
-        sleep 2
-        _ident="$(_identify)"
-        [[ "$_ident" == 1 ]] && break
-        if [[ -z "$_ident" ]]; then
-            warn "drgn: the QMP monitor stopped answering -- another drgn is probably holding
-       it, and it serves one client at a time.  Quit that session first."
-            break
-        fi
-        if [[ $((SECONDS % 15)) -lt 2 && $_said -ne $SECONDS ]]; then
-            _said=$SECONDS
-            say "waiting      still not published ($((_end - SECONDS))s left)"
-        fi
+    while [[ "$_ident" == 0 && $SECONDS -lt $_end ]]; do
+        sleep 0.5
+        _probe=$((_end - SECONDS))
+        ((_probe > 0)) || break
+        ((_probe <= 10)) || _probe=10
+        _ident="$(_identify "$_probe")" \
+            || die "drgn: QMP kernel identification failed or timed out${_ident:+: $_ident}"
     done
-    [[ "$_ident" == 1 ]] && say "waiting      published after $((WAIT - (_end - SECONDS)))s"
+    [[ "$_ident" == 1 ]] || die "drgn: the guest published no vmcoreinfo within ${WAIT}s"
+    say "waiting      published after $((WAIT - (_end - SECONDS)))s"
 fi
 
 if [[ "$_ident" == 0 ]]; then

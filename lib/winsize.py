@@ -32,6 +32,7 @@ def connect(path, pid):
     while alive(pid):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
+            sock.settimeout(0.5)
             sock.connect(path)
             return sock
         except OSError:
@@ -40,23 +41,18 @@ def connect(path, pid):
     return None
 
 
-def serve(sock, tty, pid):
-    wake_r, wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
-    signal.set_wakeup_fd(wake_w)
-    signal.signal(signal.SIGWINCH, lambda *_: None)
+def serve(sock, tty, pid, wake_r):
     sent, guest, asked = None, False, False
-    while True:
+    while alive(pid):
         ready, _, _ = select.select([sock, wake_r], [], [], 1.0)
         if wake_r in ready:
-            os.read(wake_r, 256)
+            os.read(wake_r, 4096)
         if sock in ready:
             data = sock.recv(256)
             if not data:
                 return
             if b"?" in data:
                 guest = asked = True
-        if not alive(pid):
-            return
         now = size(tty)
         if guest and now and (asked or now != sent):
             sock.sendall(b"%d %d\n" % now)
@@ -67,15 +63,22 @@ def main():
     if len(sys.argv) != 4:
         sys.exit("usage: winsize.py SOCKET QEMU_PID TTY_FD")
     path, pid, tty = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-    sock = connect(path, pid)
-    if sock is None:
-        return
+    wake_r, wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    previous_fd = signal.set_wakeup_fd(wake_w)
+    previous_handler = signal.signal(signal.SIGWINCH, lambda *_: None)
     try:
-        serve(sock, tty, pid)
-    except OSError:
-        pass
+        while (sock := connect(path, pid)) is not None:
+            with sock:
+                try:
+                    serve(sock, tty, pid, wake_r)
+                except OSError:
+                    pass
+            time.sleep(0.05)
     finally:
-        sock.close()
+        signal.signal(signal.SIGWINCH, previous_handler)
+        signal.set_wakeup_fd(previous_fd)
+        os.close(wake_r)
+        os.close(wake_w)
 
 
 if __name__ == "__main__":

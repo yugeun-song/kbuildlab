@@ -447,6 +447,12 @@ USAGE
     kbl_qemu_take_append ${EXTRA[@]+"${EXTRA[@]}"}
     EXTRA=(${_KBL_QEMU_REST[@]+"${_KBL_QEMU_REST[@]}"})
     _rappend=(${_KBL_QEMU_APPEND[@]+"${_KBL_QEMU_APPEND[@]}"})
+    for _arg in "${_qargs[@]}" "${EXTRA[@]}"; do
+        case "$_arg" in
+            -daemonize | --daemonize) die "QEMU -daemonize cannot be used with the guest launcher" ;;
+            -gdb | --gdb | -s) die "set the GDB endpoint with --port and GDB_BIND" ;;
+        esac
+    done
     # KASLR, from everything that may ask for it (lib/cmdline.sh): --kaslr and
     # --no-kaslr were recorded as the options were read.
     _cmdx="$(kbl_tree_get "$tree" CMDLINE_EXTRA)"
@@ -477,99 +483,62 @@ USAGE
 
     # Same guest can run more than once; give each a distinct gdb port. An explicit
     # --port must be honoured or refused; a tree default that is busy auto-advances.
-    # Is this port taken?  Two ways, and both are needed.
-    #
-    # Something LISTENING is the obvious one.  The other is a `run` that has CLAIMED
-    # the port but not started qemu yet: setting a firmware chain up takes seconds
-    # (mkimage, mcopy, a 90-128 MB copy), nothing listens for the whole of that
-    # window, and a second run started inside it used to pick the same number --
-    # after which the loser's cleanup deleted the winner's live boot disk and run
-    # state.  The claim is a state file created with O_EXCL whose KBL_LAUNCHER_PID is
-    # alive; a file left by a dead launcher is not a claim and does not block.
-    _busy() {
-        [[ -n "$(ss -ltnH "sport = :$1" 2>/dev/null)" ]] && return 0
-        kbl_launcher_alive "$_statedir/kbl-run-$1.env"
-    }
+    PORT="$(kbl_port "$PORT")" || die "gdb port must be between 1 and 65535"
+    for _tool in ss flock; do
+        command -v "$_tool" >/dev/null 2>&1 || die "$_tool is required to reserve guest ports$(kbl_pkg_hint "$_tool")"
+    done
+    _launcher_start="$(kbl_proc_starttime "$$")" || die "cannot identify the launcher process"
+    (
+        flock -w 10 9 || exit 1
+        kbl_prune_state "$_statedir"
+    ) 9<"$_statedir" || die "cannot prune run state in $_statedir"
 
-    # Take the port, or fail because someone else already did.  noclobber makes the
-    # create O_EXCL, so the winner is decided by the kernel and not by the gap
-    # between a test and a write.
-    #
-    # A file left by a DEAD launcher is not a claim, and _busy() already says so --
-    # but O_EXCL only sees that a file exists, so without this second step a crashed
-    # run made its port permanently unusable: `--port N` was refused as "in use" with
-    # nothing on it, and the default port silently shifted by one for ever.  The
-    # retry is exactly one, and only after the owner has been shown to be gone.
-    # Two runs can see the same dead owner at once, so the check and the rm run
-    # under flock: without it the second rm removed the first run's fresh claim.
-    _claim_port() {
-        local port="$1" f lp
-        f="$_statedir/kbl-run-${port}.env"
-        # The launcher's start time goes in beside its pid, for the same reason
-        # qemu's does: a pid on its own is not an identity, and a reused one would
-        # make a dead run's claim look live for ever.
-        _try() { (
-            set -o noclobber
-            printf 'KBL_SCHEMA=2\nKBL_GDB_PORT=%s\nKBL_LAUNCHER_PID=%s\nKBL_LAUNCHER_START=%s\nKBL_SETTING_UP=1\n' \
-                "$port" "$$" "$(kbl_proc_starttime $$ || echo)" >"$f"
-        ) 2>/dev/null; }
-        _try && return 0
-        (
-            flock -w 10 9 || exit 1
-            lp="$(sed -n 's/^KBL_LAUNCHER_PID=//p' "$f" 2>/dev/null | head -1)"
-            [[ -n "$lp" ]] && kill -0 "$lp" 2>/dev/null && exit 1 # a live owner
-            rm -f "$f" 2>/dev/null
-            _try
-        ) 9>>"$_statedir/kbl-claim.lock"
-    }
-    _claim_aux() { # _claim_aux KIND PORT
-        local f="$_statedir/kbl-$1-$2.claim"
-        _try_aux() { (
-            set -o noclobber
-            printf 'KBL_LAUNCHER_PID=%s\nKBL_LAUNCHER_START=%s\n' "$$" "$(kbl_proc_starttime $$ || echo)" >"$f"
-        ) 2>/dev/null; }
-        if _try_aux || (
-            flock -w 10 9 || exit 1
-            kbl_launcher_alive "$f" && exit 1
-            rm -f "$f" 2>/dev/null
-            _try_aux
-        ) 9>>"$_statedir/kbl-claim.lock"; then
-            _claims+=("$f")
-            return 0
+    _claim() (
+        local kind="$1" key="$2" file tmp listeners
+        flock -w 10 9 || exit 1
+        if [[ "$kind" != sysdisk && "$kind" != persist ]]; then
+            for file in "$_statedir/kbl-run-$key.env" "$_statedir/kbl-ssh-$key.claim" "$_statedir/kbl-qmp-$key.claim"; do
+                [[ ! -e "$file" && ! -L "$file" ]] || exit 1
+            done
+            listeners="$(ss -ltnH "sport = :$key")" || exit 1
+            [[ -z "$listeners" ]] || exit 1
         fi
-        return 1
-    }
-    # Prune per-run scratch whose guest is gone.  The rule (a live qemu carries that
-    # gdb port, AND something is listening on it) lives in common.sh so `attach`
-    # applies exactly the same one -- a port that an unrelated process has taken must
-    # not have its file reclaimed, and a port whose guest is alive must not either.
-    kbl_prune_state
+        if [[ "$kind" == run ]]; then
+            file="$_statedir/kbl-run-$key.env"
+        else
+            file="$_statedir/kbl-$kind-$key.claim"
+        fi
+        [[ ! -e "$file" && ! -L "$file" ]] || exit 1
+        tmp="$(mktemp -p "$_statedir" "kbl-tmp-$PORT.XXXXXX")" || exit 1
+        if {
+            printf 'KBL_LAUNCHER_PID=%s\nKBL_LAUNCHER_START=%s\n' "$$" "$_launcher_start"
+            if [[ "$kind" == run ]]; then
+                printf 'KBL_SCHEMA=2\nKBL_GDB_PORT=%s\nKBL_SETTING_UP=1\n' "$key"
+            fi
+        } >"$tmp" && mv -fT -- "$tmp" "$file"; then
+            exit 0
+        fi
+        rm -f -- "$tmp"
+        exit 1
+    ) 9<"$_statedir"
 
-    # Choose AND claim in one loop.  Testing first and claiming later is the race
-    # itself: between the two, another run can take the number.  So the claim is the
-    # test -- if O_EXCL fails, that port is gone and the search moves on, which is
-    # the behaviour a caller who did not name a port already expects.  An explicit
-    # --port has nowhere to move to and is refused.
+    _claim_aux() {
+        _claim "$1" "$2" || return 1
+        _claims+=("$_statedir/kbl-$1-$2.claim")
+    }
+
     _orig="$PORT"
+    _span=128
+    _end_port=$((PORT + _span < 65535 ? PORT + _span : 65535))
     if [[ $PORT_SET -eq 1 ]]; then
-        if [[ -n "$(ss -ltnH "sport = :$PORT" 2>/dev/null)" ]]; then
-            die "port $PORT already has a listener (you asked for it explicitly); pick another with --port"
-        fi
-        if ! _claim_port "$PORT"; then
-            _lp="$(sed -n 's/^KBL_LAUNCHER_PID=//p' "$_statedir/kbl-run-${PORT}.env" 2>/dev/null | head -1)"
-            die "port $PORT is being set up by another run (launcher pid ${_lp:-?}); pick another with --port"
-        fi
+        _claim run "$PORT" \
+            || die "gdb port $PORT already has a listener or a reservation; pick another with --port"
     else
-        _claimed=0
-        _span=128
-        for _p in "$PORT" $(seq $((_orig + 1)) $((_orig + _span))); do
-            _busy "$_p" && continue
-            _claim_port "$_p" || continue # lost the race for this one; try the next
-            PORT="$_p"
-            _claimed=1
-            break
+        while ((PORT <= _end_port)); do
+            _claim run "$PORT" && break
+            PORT=$((PORT + 1))
         done
-        [[ $_claimed -eq 1 ]] || die "no free gdb port in $_orig..$((_orig + _span))"
+        [[ "$PORT" -le $_end_port ]] || die "no free gdb port in $_orig..$_end_port"
         [[ "$PORT" == "$_orig" ]] \
             || say "port         $_orig busy -> using $PORT (attach with --port $PORT)"
     fi
@@ -579,6 +548,7 @@ USAGE
     # command line, a missing firmware file, a full tmpfs -- used to leave the claim
     # behind and make that port unusable until something pruned it.
     _state="$_statedir/kbl-run-${PORT}.env"
+    _work=""
     _loadaddr="" # set by a firmware chain below; recorded with the rest of the state
     shmdisk=""
     shmvars=""
@@ -586,10 +556,12 @@ USAGE
     _bs=""
     _gc=""
     _qpid=""
+    _qstart=""
     _ird=""    # per-run scratch
     qmpsock="" # QMP unix socket, same
     wsock=""
     _wpid=""
+    _wstart=""
     _claims=()
     # A throwaway copy of a busy system disk, and a system disk being made; neither
     # ever names SYSDISK itself, so the cleanup cannot remove it.
@@ -613,6 +585,10 @@ USAGE
     # leave it there -- a failure path that fills /dev/shm and reports a build error
     # as the reason.  Empty variables expand to nothing, so this is safe to arm
     # before the files exist.
+    _same_process() {
+        [[ -n "$1" && -n "$2" && "$(kbl_proc_starttime "$1")" == "$2" ]]
+    }
+
     _cleanup() {
         # The guest goes down FIRST.  Its boot disk and OVMF variable store are among
         # the files below, so removing them while qemu is still running leaves a guest
@@ -621,36 +597,30 @@ USAGE
         # `exec` made this case impossible by replacing this shell; running qemu as a
         # child (which is what lets the state file carry its pid, and what makes the
         # trap fire on a direct boot at all) brought the case with it.
-        if [[ -n "${_wpid:-}" ]]; then
-            kill -TERM "$_wpid" 2>/dev/null
+        if [[ -n "$_wpid" ]]; then
+            if _same_process "$_wpid" "$_wstart"; then kill -TERM "$_wpid" 2>/dev/null; fi
             wait "$_wpid" 2>/dev/null
         fi
-        if [[ -n "${_dpid:-}" ]]; then
-            kill -TERM "$_dpid" 2>/dev/null
-            wait "$_dpid" 2>/dev/null
-        fi
-        if [[ -n "${_qpid:-}" ]] && kill -0 "$_qpid" 2>/dev/null; then
+        if _same_process "$_qpid" "$_qstart"; then
             kill -TERM "$_qpid" 2>/dev/null
             local _i
             for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-                kill -0 "$_qpid" 2>/dev/null || break
+                _same_process "$_qpid" "$_qstart" || break
                 sleep 0.2
             done
-            kill -0 "$_qpid" 2>/dev/null && kill -KILL "$_qpid" 2>/dev/null
+            if _same_process "$_qpid" "$_qstart"; then kill -KILL "$_qpid" 2>/dev/null; fi
         fi
-        # Only what is still OURS.  If another run has taken this port since -- which
-        # it may, once our guest is gone -- its state file names a different launcher,
-        # and deleting it (and the boot disk it is about to use) is exactly the damage
-        # the claim above exists to prevent.
-        if [[ -n "${_state:-}" && -r "$_state" ]]; then
-            local _owner
-            _owner="$(sed -n 's/^KBL_LAUNCHER_PID=//p' "$_state" | head -1)"
-            [[ "$_owner" == "$$" ]] && rm -f "$_state"
+        if [[ -n "${_qpid:-}" ]]; then
+            wait "$_qpid" 2>/dev/null
         fi
-        rm -f ${shmdisk:+"$shmdisk"} ${shmvars:+"$shmvars"} ${_ird:+"$_ird"} \
-            ${_bc:+"$_bc"} ${_bs:+"$_bs"} ${_gc:+"$_gc"} ${qmpsock:+"$qmpsock"} \
-            ${wsock:+"$wsock"} ${_sdcopy:+"$_sdcopy"} ${_sdnew:+"$_sdnew"} \
-            ${_dtmp:+"$_dtmp" "$_dtmp.err"} ${_claims[@]+"${_claims[@]}"}
+        if [[ -n "${_dpid:-}" ]]; then
+            wait "$_dpid" 2>/dev/null
+        fi
+        [[ -z "$_work" ]] || rm -rf -- "$_work"
+        rm -f -- ${_sdcopy:+"$_sdcopy"} ${_sdnew:+"$_sdnew"} ${_claims[@]+"${_claims[@]}"}
+        if [[ "$(kbl_state_get "$_state" KBL_LAUNCHER_PID)" == "$$" ]]; then
+            rm -f -- "$_state"
+        fi
         # Last, and only once the guest that owns the terminal is gone.  A no-op on
         # every path where qemu put it back itself, and the difference between a
         # usable shell and an apparently dead one where it did not.
@@ -673,7 +643,11 @@ USAGE
     # SIG_IGN in the child, and an ignored signal cannot be trapped, so that entry
     # takes effect only for a foreground run -- which is the case where Ctrl-C is
     # actually typed.
-    trap _cleanup EXIT HUP INT TERM
+    trap 'trap "" HUP INT TERM; _cleanup' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    _work="$(mktemp -d -p "$_statedir" "kbl-work-${PORT}.XXXXXX")" || die "cannot create run scratch in $_statedir"
 
     # What the root file system is: an initramfs (below), or with ROOT=disk
     # partition 2 of a GPT system disk, as on a device.  --initrd and --no-initrd
@@ -727,7 +701,7 @@ USAGE
             _mfw="$_marc"
             mods="$_marc"
         else
-            _ird="$_statedir/kbl-initrd-${PORT}.cpio.gz"
+            _ird="$_work/initrd.cpio.gz"
             cat "$INITRD" "$_marc" >"$_ird" || die "could not write $_ird"
             INITRD="$_ird"
             mods="$_marc"
@@ -1218,7 +1192,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
             if [[ -n "$PROBE" ]]; then
                 command -v sfdisk >/dev/null 2>&1 || die "sfdisk (util-linux) required to ask the firmware for its device tree"
                 command -v mformat >/dev/null 2>&1 || die "mtools (mformat) required to ask the firmware for its device tree"
-                shmdisk="$_statedir/kbl-boot-${PORT}.img"
+                shmdisk="$_work/boot.img"
                 { truncate -s 2M "$shmdisk" \
                     && printf 'label: dos\nstart=2048, type=0c, bootable\n' | sfdisk "$shmdisk" >/dev/null 2>&1 \
                     && mformat -i "${shmdisk}@@1M" -v KBLBOOT ::; } || die "could not make the boot disk $shmdisk"
@@ -1231,7 +1205,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
                 _bfull="larger than partition 1? raise BOOTPART_SIZE and pass --reset-sysdisk"
             else
                 _shm_room_for "$bd"
-                shmdisk="$_statedir/kbl-boot-${PORT}.img"
+                shmdisk="$_work/boot.img"
                 cp -f "$bd" "$shmdisk" || die "could not copy $bd to $shmdisk"
                 _bdisk="$shmdisk"
                 _fat="${shmdisk}@@1M"
@@ -1247,8 +1221,8 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
             # shellcheck disable=SC2016
             _ldev='${devtype} ${devnum}:${distro_bootpart}'
             [[ "$ROOT" != disk && "$STORAGE" == virtio ]] && _ldev="virtio 0:1"
-            _bc="$(mktemp -p "$_statedir" "kbl-tmp-${PORT}.XXXXXX")"
-            _bs="$(mktemp -p "$_statedir" "kbl-tmp-${PORT}.XXXXXX")"
+            _bc="$(mktemp -p "$_work")"
+            _bs="$(mktemp -p "$_work")"
             # shellcheck disable=SC2016
             _fdt='${fdtcontroladdr}'
             [[ -n "$_dtb" ]] && _fdt="$_fa"
@@ -1345,13 +1319,13 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
                 _bfull="larger than partition 1? raise BOOTPART_SIZE and pass --reset-sysdisk"
             else
                 _shm_room_for "$bd"
-                shmdisk="$_statedir/kbl-boot-${PORT}.img"
+                shmdisk="$_work/boot.img"
                 cp -f "$bd" "$shmdisk" || die "could not copy $bd to $shmdisk"
                 _bdisk="$shmdisk"
                 _fat="${shmdisk}@@1M"
                 _bfull="larger than the free space in $bd? rebuild it: firmware/build-esp.sh"
             fi
-            shmvars="$_statedir/kbl-vars-${PORT}.fd"
+            shmvars="$_work/vars.fd"
             cp -f "$vars" "$shmvars" || die "could not copy $vars to $shmvars"
             # Rewrite grub.cfg with this run's bootargs (kaslr/console).  The initrd
             # line is written only when there is one: grub loads what the config
@@ -1361,7 +1335,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
             # OVMF's console leaves SGR 40 in force, which bands every kernel line on a
             # palette whose color0 is not the background.  On its own serial terminal
             # grub answers a color_normal write with ESC[m, which clears it.
-            _gc="$(mktemp -p "$_statedir" "kbl-tmp-${PORT}.XXXXXX")"
+            _gc="$(mktemp -p "$_work")"
             _cmdline_ok "$append" "the kernel command line"
             read -r -a _grub_args <<<"$append"
             {
@@ -1452,14 +1426,15 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     if [[ $NET -eq 1 ]]; then
         [[ -n "$SSHPORT" ]] || SSHPORT="$(kbl_tree_get "$tree" SSH_PORT)"
         SSHPORT="${SSHPORT:-2222}"
+        SSHPORT="$(kbl_port "$SSHPORT")" || die "ssh port must be between 1 and 65535"
         if [[ $SSHPORT_SET -eq 1 ]]; then
-            { ! _busy "$SSHPORT" && _claim_aux ssh "$SSHPORT"; } \
+            _claim_aux ssh "$SSHPORT" \
                 || die "ssh port $SSHPORT is in use (you asked for it); pick another with --ssh-port"
         else
             _so="$SSHPORT"
             SSHPORT=""
-            for _p in "$_so" $(seq $((_so + 1)) $((_so + 128))); do
-                _busy "$_p" && continue
+            _end_port=$((_so + _span < 65535 ? _so + _span : 65535))
+            for ((_p = _so; _p <= _end_port; _p++)); do
                 _claim_aux ssh "$_p" || continue
                 SSHPORT="$_p"
                 break
@@ -1538,24 +1513,24 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
         [[ -n "$QMPPORT" ]] || die "no qmp port: state QMP_PORT in $tree/tree.conf, pass
        --qmp-port, or run with --no-qmp (which also drops the vmcoreinfo device
        and leaves drgn no way in)"
+        QMPPORT="$(kbl_port "$QMPPORT")" || die "qmp port must be between 1 and 65535"
         if [[ $QMPPORT_SET -eq 1 ]]; then
-            { ! _busy "$QMPPORT" && _claim_aux qmp "$QMPPORT"; } \
+            _claim_aux qmp "$QMPPORT" \
                 || die "qmp port $QMPPORT is in use (you asked for it); pick another with --qmp-port"
         else
             _qo="$QMPPORT"
             QMPPORT=""
-            for _p in "$_qo" $(seq $((_qo + 1)) $((_qo + 128))); do
-                _busy "$_p" && continue
+            _end_port=$((_qo + _span < 65535 ? _qo + _span : 65535))
+            for ((_p = _qo; _p <= _end_port; _p++)); do
                 _claim_aux qmp "$_p" || continue
                 QMPPORT="$_p"
                 break
             done
-            [[ -n "$QMPPORT" ]] || die "no free qmp port in $_qo..$((_qo + 128))"
+            [[ -n "$QMPPORT" ]] || die "no free qmp port in $_qo..$_end_port"
             [[ "$QMPPORT" == "$_qo" ]] || say "qmp          $_qo busy -> using $QMPPORT"
         fi
-        qmpsock="$_statedir/kbl-qmp-${PORT}.sock"
-        rm -f "$qmpsock"
-        CMD+=(-chardev "socket,id=kblqmpunix,path=${qmpsock},server=on,wait=off"
+        qmpsock="$_work/qmp.sock"
+        CMD+=(-chardev "socket,id=kblqmpunix,path=${qmpsock//,/,,},server=on,wait=off"
             -object monitor-qmp,id=kblqmp0,chardev=kblqmpunix
             -chardev "socket,id=kblqmptcp,host=127.0.0.1,port=${QMPPORT},server=on,wait=off"
             -object monitor-qmp,id=kblqmp1,chardev=kblqmptcp)
@@ -1610,10 +1585,9 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     if [[ -t 0 && $_nopci -eq 1 ]]; then
         _bdrop+=("winsize      none: $board has no PCI bus for the virtio-serial port")
     elif [[ -t 0 ]]; then
-        wsock="$_statedir/kbl-wsz-${PORT}.sock"
-        rm -f "$wsock"
+        wsock="$_work/wsz.sock"
         _wsdev="virtio-serial-pci"
-        CMD+=(-chardev "socket,id=kblwsz,path=${wsock},server=on,wait=off"
+        CMD+=(-chardev "socket,id=kblwsz,path=${wsock//,/,,},server=on,wait=off"
             -device "${_wsdev},id=kblwszbus"
             -device "virtserialport,bus=kblwszbus.0,chardev=kblwsz,name=org.kbuildlab.winsize")
     fi
@@ -1668,6 +1642,25 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
         rm -f "$out" "$out.err"
         "${c[@]}" -machine "dumpdtb=${out//,/,,}" </dev/null >/dev/null 2>"$out.err" && [[ -s "$out" ]]
     }
+    _publish_booted() (
+        local source="$1" how="$2" lost="${3:-}" stage
+        stage="$(mktemp -d -p "$_dtdir" .booted.XXXXXX)" || exit 1
+        trap 'rm -rf -- "$stage"' EXIT
+        cp -- "$source" "$stage/booted.dtb" || exit 1
+        dtc -q -I dtb -O dts -o "$stage/booted.dts" "$stage/booted.dtb" || exit 1
+        printf 'captured %s\nport %s\nhow %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$PORT" "$how" \
+            >"$stage/booted.id" || exit 1
+        flock -w 5 9 || exit 1
+        mv -fT -- "$stage/booted.dtb" "$_dtdir/booted.dtb" \
+            && mv -fT -- "$stage/booted.dts" "$_dtdir/booted.dts" \
+            && mv -fT -- "$stage/booted.id" "$_dtdir/booted.id" || exit 1
+        if [[ -n "$lost" ]]; then
+            cp -- "$lost" "$stage/booted.lost" \
+                && mv -fT -- "$stage/booted.lost" "$_dtdir/booted.lost"
+        else
+            rm -f -- "$_dtdir/booted.lost"
+        fi
+    ) 9>>"$_dtdir/.lock"
     if [[ -n "$PROBE" ]]; then
         if ! _dumpdtb "$PROBE/machine.dtb"; then
             cat "$PROBE/machine.dtb.err" 2>/dev/null
@@ -1676,7 +1669,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
         [[ "$BOOT" == uboot ]] || exit 0
     elif [[ -n "$_dtb" ]]; then
         _dtl="$(kbl_tree_label "$tree")"
-        _dtmp="$(mktemp -p "$_statedir" "kbl-tmp-${PORT}.XXXXXX")" || die "cannot write $_statedir"
+        _dtmp="$(mktemp -p "$_work")" || die "cannot write $_statedir"
         _dumpdtb "$_dtmp" "$([[ "$BOOT" == direct ]] && echo -dtb)" \
             || die "qemu does not start with this run's command line: $(cat "$_dtmp.err" 2>/dev/null)"
         if [[ "$BOOT" == uboot && -n "$BIOS" ]]; then
@@ -1706,22 +1699,20 @@ $(_dt_rule "$_lost")
             die "$(_dt_unstated "$tree" "$_dtb" "$_lost")
        add it to $_dt_src (kbuildlab dt edit $_dtl), or pass --no-iommu"
         fi
-        [[ $_dtown -eq 0 ]] || rm -f "$_dtdir"/booted.dtb "$_dtdir"/booted.dts "$_dtdir"/booted.id "$_dtdir"/booted.lost
         if [[ "$BOOT" == direct ]]; then
             _dumpdtb "$_dtmp" || die "qemu does not start with $_dtb: $(cat "$_dtmp.err" 2>/dev/null)"
             _lost="$(_dt carried "$_dtb" "$_dtmp")" || die "qemu does not hand $_dtb on to the kernel as it is:
 $(head -12 <<<"$_lost" | sed 's/^/         /')
        a direct boot cannot carry that; boot through the firmware (--boot uboot), or pass --no-dtb"
             if [[ $_dtown -eq 1 ]]; then
-                cp -f "$_dtmp" "$_dtdir/booted.dtb" || die "cannot write $_dtdir/booted.dtb"
-                dtc -I dtb -O dts -o "$_dtdir/booted.dts" "$_dtdir/booted.dtb" >/dev/null 2>&1
-                printf 'captured %s\nport %s\nhow as qemu hands it on\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$PORT" >"$_dtdir/booted.id"
+                _publish_booted "$_dtmp" "as qemu hands it on" || die "cannot save the booted device tree in $_dtdir"
+                say "dt           verified that qemu hands $_dtb to the kernel as it is"
             fi
         fi
         rm -f "$_dtmp" "$_dtmp.err"
         _dtmp=""
     elif [[ -n "$_iommu" && -n "$_dt_iommus" && "$arch" != x86_64 && "$BOOT" != uefi ]]; then
-        _dtmp="$(mktemp -p "$_statedir" "kbl-tmp-${PORT}.XXXXXX")" || die "cannot write $_statedir"
+        _dtmp="$(mktemp -p "$_work")" || die "cannot write $_statedir"
         _dumpdtb "$_dtmp" || die "qemu does not start with this run's command line: $(cat "$_dtmp.err" 2>/dev/null)"
         _lost="$(_dt unstated "$_dtmp")" || die "$(_dt_unstated "$tree" "the machine's own tree" "$_lost")
        kbuildlab dt edit $(kbl_tree_label "$tree") makes a tree of its own that does (VISUAL=true takes it as made)
@@ -1740,8 +1731,20 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
     # drgn, resume, trees), each of which parses `KBL_[A-Z0-9_]+=` lines.  Keys are
     # therefore only ADDED here, never renamed, so a reader that knows the older set
     # keeps working against a file a newer launcher wrote.
-    _write_state() { # _write_state [QEMU_PID]
-        local qpid="${1:-}" tmp
+    _await_guest() {
+        local until=$((SECONDS + 10)) listeners
+        while _same_process "$_qpid" "$_qstart"; do
+            listeners="$(ss -ltnHp "sport = :$PORT")" || die "cannot check the GDB listener on :$PORT"
+            [[ "$listeners" == *"pid=$_qpid,"* ]] && return 0
+            [[ $SECONDS -lt $until ]] || die "QEMU pid $_qpid did not open the GDB listener on :$PORT"
+            sleep 0.05
+        done
+        return 1
+    }
+
+    _write_state() {
+        local qpid="$1" tmp
+        _same_process "$qpid" "$_qstart" || return 1
         # The record is line-oriented, so a value containing a newline would end its
         # own line and every reader would take the first line as the whole value -- a
         # tree path silently truncated, after which the operator cannot attach to
@@ -1758,7 +1761,8 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
             # read back what this guest was actually booted with.
             "KBL_CMDLINE=$append"
             "KBL_MACHINE=$machine" "KBL_SMP=$SMP" "KBL_MEM=$MEM"
-            "KBL_LAUNCHER_PID=$$" "KBL_LAUNCHER_START=$(kbl_proc_starttime $$ || echo)"
+            "KBL_LAUNCHER_PID=$$" "KBL_LAUNCHER_START=$_launcher_start"
+            "KBL_QEMU_PID=$qpid" "KBL_QEMU_START=$_qstart"
             "KBL_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         )
         [[ -n "$_loadaddr" ]] && rec+=("KBL_LOADADDR=$_loadaddr")
@@ -1772,22 +1776,15 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
         [[ -n "$_dtb" && -n "$_fa" ]] && rec+=("KBL_DTB_ADDR=$_fa")
         [[ -n "$_sdboot" ]] && rec+=("KBL_SYSDISK=$_sdboot")
         [[ -n "$board" ]] && rec+=("KBL_BOARD=$board")
-        if [[ -n "$qpid" ]]; then
-            # pid alone is not an identity: pids are reused.  The process start time
-            # from /proc pins it, so a state file that outlives its guest can be told
-            # apart from one describing the process actually on this port.
-            rec+=("KBL_QEMU_PID=$qpid" "KBL_QEMU_START=$(kbl_proc_starttime "$qpid" || echo)")
-        fi
         # Written whole and renamed into place.  Appending KBL_LOADADDR separately, as
         # this used to, left a window of several hundred milliseconds (mkimage, mcopy,
         # a 90 MB cp) in which `attach` could read a record that said BOOT=uboot with
         # no load address -- and then skip the hardware breakpoint and stop somewhere
         # the kernel never runs, with nothing on screen to say why.  rename(2) is
         # atomic, so a reader sees either the old record or the new one.
-        tmp="$(mktemp -p "$_statedir" "kbl-tmp-${PORT}.XXXXXX")" || return 0
-        printf '%s\n' "${rec[@]}" >"$tmp" && mv -f "$tmp" "$_state" || rm -f "$tmp"
+        tmp="$(mktemp -p "$_work")" || return 1
+        printf '%s\n' "${rec[@]}" >"$tmp" && mv -fT -- "$tmp" "$_state"
     }
-    _write_state
 
     say "guest        $(kbl_tree_label "$tree") ($arch) on :$PORT"
     [[ -n "$board" ]] && say "board        $board (-M $machine${_bdtb:+, -dtb $_bdtb})"
@@ -1918,31 +1915,40 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
     if [[ -n "$PROBE" ]]; then
         "${CMD[@]}" </dev/null >"$PROBE/console.log" 2>&1 &
         _qpid=$!
-        python3 -I "${KBL_REPO}/lib/dtcap.py" --qmp "$qmpsock" --addr "$_fa" --limit "$_dtroom" \
+        _qstart="$(kbl_proc_starttime "$_qpid")"
+        python3 -IB "${KBL_REPO}/lib/dtcap.py" --qmp "$qmpsock" --addr "$_fa" --limit "$_dtroom" \
             --out "$PROBE/firmware.dtb" --pid "$_qpid" --timeout "${KBL_DT_PROBE_TIMEOUT:-120}" || exit 4
         exit 0
     fi
     "${CMD[@]}" <&0 &
     _qpid=$!
+    _qstart="$(kbl_proc_starttime "$_qpid")"
     if [[ $_dtown -eq 1 && "$BOOT" == uboot && $QMP -eq 1 ]]; then
         (
-            python3 -I "${KBL_REPO}/lib/dtcap.py" --qmp "$qmpsock" --addr "$_fa" --limit "$_dtroom" \
-                --out "$_dtdir/booted.dtb" --bootargs "$append" --pid "$_qpid" || exit 0
-            printf 'captured %s\nport %s\nhow read from guest memory at %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$PORT" "$_fa" \
-                >"$_dtdir/booted.id"
-            if python3 "${KBL_REPO}/lib/fdt.py" carried "$_dtb" "$_dtdir/booted.dtb" >"$_dtdir/booted.lost" 2>&1; then
-                rm -f "$_dtdir/booted.lost"
+            python3 -IB "${KBL_REPO}/lib/dtcap.py" --qmp "$qmpsock" --addr "$_fa" --limit "$_dtroom" \
+                --out "$_work/booted.dtb" --bootargs "$append" --pid "$_qpid" || exit 0
+            _lost=""
+            if ! python3 -IB "${KBL_REPO}/lib/fdt.py" carried "$_dtb" "$_work/booted.dtb" \
+                >"$_work/booted.lost" 2>&1; then
+                _lost="$_work/booted.lost"
+                [[ -s "$_lost" ]] || printf 'The device tree comparison failed.\n' >"$_lost"
+                if _same_process "$_qpid" "$_qstart"; then kill -TERM "$_qpid" 2>/dev/null; fi
             else
-                kill -TERM "$_qpid" 2>/dev/null
+                rm -f -- "$_work/booted.lost"
             fi
-        ) </dev/null >/dev/null 2>&1 &
+            _publish_booted "$_work/booted.dtb" "read from guest memory at $_fa" "$_lost" \
+                || warn "could not save the booted device tree from :$PORT to $_dtdir"
+        ) </dev/null >/dev/null &
         _dpid=$!
     fi
     if [[ -n "$wsock" ]]; then
-        python3 -I "${KBL_REPO}/lib/winsize.py" "$wsock" "$_qpid" 3 3<&0 </dev/null >/dev/null 2>&1 &
+        python3 -IB "${KBL_REPO}/lib/winsize.py" "$wsock" "$_qpid" 3 3<&0 </dev/null >/dev/null 2>&1 &
         _wpid=$!
+        _wstart="$(kbl_proc_starttime "$_wpid")"
     fi
-    _write_state "$_qpid"
+    if _await_guest && ! _write_state "$_qpid"; then
+        kbl_proc_starttime "$_qpid" >/dev/null && die "cannot record the guest in $_state"
+    fi
     # 2>/dev/null drops bash's own job-termination line, which reports a guest dying as
     # `run-qemu.sh: line NNN: 60816 Segmentation fault (core dumped) "${CMD[@]}" 0<&0`:
     # this script's internal line number, this script's variable name, and not one word
@@ -1950,19 +1956,19 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
     # launcher's own and says what actually happened.
     wait "$_qpid" 2>/dev/null
     _rc=$?
+    _qpid=""
     if [[ $_dtown -eq 1 && "$BOOT" == uboot ]]; then
         [[ -n "$_dpid" ]] && wait "$_dpid" 2>/dev/null
         _dpid=""
-        if [[ -s "$_dtdir/booted.lost" ]]; then
+        if [[ -s "$_work/booted.lost" ]]; then
             warn "the firmware did not hand $_dtb to the kernel as it is, so the guest was stopped:"
-            head -12 "$_dtdir/booted.lost" | sed 's/^/       /' >&2
+            head -12 "$_work/booted.lost" | sed 's/^/       /' >&2
             warn "       kbuildlab dt diff $(kbl_tree_label "$tree") custom booted shows every difference"
-            _rc=1
-        elif [[ -s "$_dtdir/booted.dtb" ]]; then
-            dtc -I dtb -O dts -o "$_dtdir/booted.dts" "$_dtdir/booted.dtb" >/dev/null 2>&1
-            say "dt           the kernel was handed $_dtb as it is; $_dtdir/booted.dtb is what it got"
+            [[ $_rc -ne 0 && $_rc -ne 143 ]] || _rc=1
+        elif [[ -s "$_work/booted.dtb" ]]; then
+            say "dt           the kernel on :$PORT was handed $_dtb as it is"
         elif [[ $QMP -eq 1 ]]; then
-            warn "the device tree the kernel was handed was not captured: the guest ended before its firmware started the kernel"
+            warn "the guest on :$PORT ended before its booted device tree could be captured"
         else
             warn "the device tree the kernel was handed was not captured: --no-qmp leaves no way to read it"
         fi
@@ -1973,7 +1979,7 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
             # How a guest is ENDED, not how it dies: Ctrl-C in a foreground run reaches
             # qemu through the process group, and the cleanup above ends it with TERM
             # then KILL.  Reporting those as a crash would cry wolf on every exit.
-            INT | TERM | HUP | QUIT | KILL) : ;;
+            INT | TERM | HUP | QUIT) : ;;
             *)
                 warn "guest on :$PORT died of SIG$_sig -- it did not shut down."
                 [[ "$_sig" == SEGV ]] && warn \

@@ -2,6 +2,7 @@
 """Drive a guest that `kbuildlab run --run` boots on a pseudo-terminal: log in on
 its console, run commands there and power it off."""
 
+import errno
 import fcntl
 import os
 import pty
@@ -28,8 +29,12 @@ class Guest:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.execvp(argv[0], argv)
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 250, 0, 0))
         self.status = None
+        try:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 250, 0, 0))
+        except OSError:
+            self.kill()
+            raise
 
     def pump(self, wait):
         ready, _, _ = select.select([self.fd], [], [], wait)
@@ -37,8 +42,10 @@ class Guest:
             return True
         try:
             data = os.read(self.fd, 65536)
-        except OSError:
-            data = b""
+        except OSError as e:
+            if e.errno != errno.EIO:
+                raise
+            return False
         if not data:
             return False
         self.text += ANSI.sub("", data.decode("utf-8", "replace"))
@@ -53,13 +60,19 @@ class Guest:
                 return m
             if PANIC.search(self.text, self.seen):
                 raise RuntimeError("the kernel panicked before %s" % what)
-            if time.monotonic() > self.deadline:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
                 raise RuntimeError("timed out waiting for %s" % what)
-            if not self.pump(1.0):
+            if not self.pump(min(1.0, remaining)):
                 raise RuntimeError("the guest ended before %s" % what)
 
     def send(self, line):
-        os.write(self.fd, line.encode() + b"\n")
+        data = memoryview(line.encode() + b"\n")
+        try:
+            while data:
+                data = data[os.write(self.fd, data) :]
+        except OSError as e:
+            raise RuntimeError("could not write to the guest console: %s" % e) from e
 
     def login(self):
         user, _, password = os.environ.get("KBL_GUEST_LOGIN", "root:root").partition(":")
@@ -74,29 +87,53 @@ class Guest:
         self.send("echo KBL''BEGIN%d; %s; echo KBL''END%d $?" % (n, command, n))
         self.until(r"KBLBEGIN%d\n" % n, "command %d to start" % n)
         start = self.seen
-        m = self.until(r"KBLEND%d (\d+)" % n, "command %d to end" % n)
+        m = self.until(r"KBLEND%d (\d+)\n" % n, "command %d to end" % n)
         return int(m.group(1)), self.text[start : m.start()]
+
+    def wait(self):
+        while True:
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                return self.finish(status)
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("timed out waiting for the launcher to exit")
+            time.sleep(min(0.05, remaining))
+
+    def finish(self, status):
+        os.close(self.fd)
+        self.status = os.waitstatus_to_exitcode(status)
+        return self.status
 
     def off(self):
         self.send("poweroff")
-        while self.pump(1.0):
-            if time.monotonic() > self.deadline:
+        while True:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
                 raise RuntimeError("timed out waiting for the guest to power off")
-        _, status = os.waitpid(self.pid, 0)
-        self.status = os.waitstatus_to_exitcode(status)
-        return self.status
+            if not self.pump(min(1.0, remaining)):
+                return self.wait()
 
     def kill(self):
         if self.status is not None:
             return
         try:
             os.kill(self.pid, signal.SIGTERM)
-            for _ in range(100):
-                if os.waitpid(self.pid, os.WNOHANG)[0]:
-                    break
-                self.pump(0.1)
-            else:
-                os.kill(self.pid, signal.SIGKILL)
-                os.waitpid(self.pid, 0)
-        except (ProcessLookupError, ChildProcessError):
+        except ProcessLookupError:
             pass
+        end = time.monotonic() + 10
+        while True:
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                self.finish(status)
+                return
+            if time.monotonic() >= end:
+                break
+            if not self.pump(0.1):
+                time.sleep(0.05)
+        try:
+            os.kill(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        _, status = os.waitpid(self.pid, 0)
+        self.finish(status)

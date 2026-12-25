@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -196,7 +197,7 @@ def _starttime(pid):
     try:
         with open("/proc/%s/stat" % pid) as f:
             rest = f.read().rsplit(") ", 1)[1].split()
-        return rest[19]
+        return None if rest[0] in ("Z", "X") else rest[19]
     except (OSError, IndexError):
         return None
 
@@ -212,7 +213,11 @@ def guests():
     for f in files:
         st = {}
         try:
-            with open(os.path.join(STATE, f), encoding="utf-8", errors="replace") as fh:
+            fd = os.open(os.path.join(STATE, f), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, encoding="utf-8", errors="replace") as fh:
+                record = os.fstat(fh.fileno())
+                if record.st_uid != os.geteuid() or not stat.S_ISREG(record.st_mode):
+                    continue
                 for line in fh:
                     k, _, v = line.rstrip("\n").partition("=")
                     if k.startswith("KBL_"):
@@ -220,9 +225,10 @@ def guests():
         except OSError:
             continue
         pid = st.get("KBL_QEMU_PID")
-        if not pid or not os.path.exists("/proc/%s" % pid):
+        if not pid or re.fullmatch(r"[1-9][0-9]*", pid) is None:
             continue
-        if st.get("KBL_QEMU_START") and _starttime(pid) != st.get("KBL_QEMU_START"):
+        start = _starttime(pid)
+        if start is None or (st.get("KBL_QEMU_START") and start != st["KBL_QEMU_START"]):
             continue
         tree = os.path.realpath(st.get("KBL_TREE", "")) if st.get("KBL_TREE") else ""
         out.setdefault(tree, []).append(

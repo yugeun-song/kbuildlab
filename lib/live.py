@@ -18,12 +18,10 @@ could not be read at all.
 
 import argparse
 from contextlib import contextmanager
-import json
 import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import struct
 import subprocess
 import sys
@@ -32,6 +30,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fdt  # noqa: E402
+import qmp  # noqa: E402
 
 try:
     import drgn
@@ -63,48 +62,23 @@ class Monitor:
         self.pages = {}
         why = "none is recorded"
         for endpoint in endpoints:
-            unix = isinstance(endpoint, str)
-            self.sock = socket.socket(socket.AF_UNIX if unix else socket.AF_INET, socket.SOCK_STREAM)
-            self.sock.settimeout(GREETING_TIMEOUT)
-            stream = None
             try:
-                self.sock.connect(endpoint)
-                stream = self.sock.makefile("rb")
-                json.loads(stream.readline())
-                self.stream = stream
-                self.sock.settimeout(REPLY_TIMEOUT)
-                self.ask("qmp_capabilities")
-            except TimeoutError:
-                why = "each serves one client at a time, and another holds it (kbuildlab drgn?)"
+                self.monitor = qmp.Monitor(endpoint, qmp.deadline_after(GREETING_TIMEOUT))
             except (OSError, ValueError) as e:
                 why = str(e)
             else:
                 return
-            if stream is not None:
-                stream.close()
-            self.sock.close()
         raise Unread("its monitor does not answer: %s" % why)
 
     def close(self):
-        self.stream.close()
-        self.sock.close()
+        self.monitor.close()
         try:
             os.unlink(self.scratch)
         except OSError:
             pass
 
     def ask(self, name, **arguments):
-        message = {"execute": name}
-        if arguments:
-            message["arguments"] = arguments
-        self.sock.sendall(json.dumps(message).encode() + b"\n")
-        for line in self.stream:
-            reply = json.loads(line)
-            if "return" in reply:
-                return reply["return"]
-            if "error" in reply:
-                raise OSError(reply["error"].get("desc", "the monitor refused %s" % name))
-        raise OSError("the monitor closed the connection")
+        return self.monitor.ask(name, qmp.deadline_after(REPLY_TIMEOUT), **arguments)
 
     def page(self, address):
         if address in self.pages:
@@ -121,8 +95,8 @@ class Monitor:
             try:
                 self.ask("pmemsave", val=int(found.group(1), 16), size=PAGE, filename=self.scratch)
                 with open(self.scratch, "rb") as f:
-                    data = f.read()
-            except OSError as e:
+                    data = f.read(PAGE + 1)
+            except qmp.CommandError as e:
                 why = str(e)
                 continue
             if len(data) == PAGE:
@@ -134,14 +108,14 @@ class Monitor:
     def read(self, address, count, offset, physical):
         if physical:
             raise drgn.FaultError("physical memory is not read here", address)
-        out = b""
+        out = bytearray()
         while count:
             base = address & ~(PAGE - 1)
             n = min(count, PAGE - (address - base))
-            out += self.page(base)[address - base : address - base + n]
+            out.extend(self.page(base)[address - base : address - base + n])
             address += n
             count -= n
-        return out
+        return bytes(out)
 
 
 def ones(mask):
@@ -238,7 +212,7 @@ def identify(prog, module, monitor, vmlinux):
             raise Unread(
                 "it runs another build than %s, which was built again since or belongs to another tree" % vmlinux
             )
-        status = monitor.ask("query-status").get("status", "unknown")
+        status = monitor.monitor.status(qmp.deadline_after(REPLY_TIMEOUT))
         raise Unread("no kernel is up where %s was linked, and qemu reports the guest %s" % (vmlinux, status))
     if int(prog["system_state"]) == int(prog.constant("SYSTEM_BOOTING")):
         raise Unread("its kernel is still booting, and what it recognises is read once it is up")
@@ -263,9 +237,9 @@ def running_kernel(args, scratch):
         monitor.close()
 
 
-def check(args, out):
+def check(args, out, scratch):
     tree = fdt.load(args.tree)
-    with running_kernel(args, args.scratch) as (prog, monitor, build):
+    with running_kernel(args, scratch) as (prog, monitor, build):
         out.line("+", "running", "%s runs the kernel of %s (build %s)" % (args.guest, args.vmlinux, build[:12]))
 
         def its_tree():
@@ -489,7 +463,8 @@ def main(argv):
         ap.error("--tree needs --scratch")
     out = Findings()
     try:
-        check(args, out)
+        with tempfile.TemporaryDirectory(prefix="kbl-live-", dir=os.path.dirname(args.scratch) or ".") as scratch:
+            check(args, out, os.path.join(scratch, "page"))
     except (Unread, OSError, ValueError, drgn.FaultError) as e:
         out.line("?", "running", "%s is not read: %s" % (args.guest, e))
         return 2

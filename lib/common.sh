@@ -659,7 +659,18 @@ kbl_tree_ksrc() { # kbl_tree_ksrc TREE
 kbl_statedir() {
     local d="${KBL_STATE_DIR:-/dev/shm}"
     [[ -d "$d" ]] || die "state directory does not exist: $d (set \$KBL_STATE_DIR)"
+    d="$(cd -P -- "$d" && pwd)" || return 1
+    kbl_state_safe "the state directory" "$d"
     printf '%s\n' "$d"
+}
+
+kbl_port() {
+    [[ "$1" =~ ^[0-9]{1,5}$ ]] && ((10#$1 >= 1 && 10#$1 <= 65535)) || return 1
+    printf '%d\n' "$((10#$1))"
+}
+
+kbl_run_record() {
+    [[ -f "$1" && -O "$1" && ! -L "$1" && -r "$1" ]]
 }
 
 kbl_elf_build_id() {
@@ -687,8 +698,8 @@ kbl_qemu_gdb_port() {
             -gdb)
                 local v="${argv[i + 1]:-}"
                 [[ "$v" == tcp:* ]] && {
-                    printf '%s\n' "${v##*:}"
-                    return 0
+                    kbl_port "${v##*:}"
+                    return $?
                 }
                 ;;
             -s)
@@ -747,9 +758,12 @@ kbl_qemu_has_flag() {
 kbl_proc_starttime() {
     local f="/proc/$1/stat" line rest
     [[ -r "$f" ]] || return 1
-    read -r line <"$f" || return 1
-    rest="${line##*) }"                             # ## = LAST ') ', not the first
-    printf '%s\n' "$(awk '{print $20}' <<<"$rest")" # 22nd overall = 20th after comm
+    { read -r line <"$f"; } 2>/dev/null || return 1
+    rest="${line##*) }"
+    local -a fields
+    read -ra fields <<<"$rest"
+    [[ "${fields[0]:-}" != Z && "${fields[0]:-}" != X && -n "${fields[19]:-}" ]] || return 1
+    printf '%s\n' "${fields[19]}"
 }
 
 # Is a debugger already on this gdbstub?  Answered from /proc alone.
@@ -782,13 +796,11 @@ kbl_proc_starttime() {
 # claim look live for ever, and its 88-139 MB boot image would never be reclaimed.
 kbl_launcher_alive() {
     local f="$1" lp ls now
-    [[ -r "$f" ]] || return 1
-    lp="$(sed -n 's/^KBL_LAUNCHER_PID=//p' "$f" | head -1)"
-    [[ -n "$lp" ]] || return 1
-    kill -0 "$lp" 2>/dev/null || return 1
-    ls="$(sed -n 's/^KBL_LAUNCHER_START=//p' "$f" | head -1)"
+    lp="$(kbl_state_get "$f" KBL_LAUNCHER_PID)" || return 1
+    [[ "$lp" =~ ^[1-9][0-9]*$ ]] && kill -0 "$lp" 2>/dev/null || return 1
+    ls="$(kbl_state_get "$f" KBL_LAUNCHER_START)"
     [[ -n "$ls" ]] || return 0 # older record: pid is all there is
-    now="$(kbl_proc_starttime "$lp")" || return 0
+    now="$(kbl_proc_starttime "$lp")" || return 1
     [[ "$now" == "$ls" ]]
 }
 
@@ -872,8 +884,8 @@ kbl_gdb_attached() {
 # unable to attach to their own guest by any name.  Refused where it is written,
 # not discovered where it is read.
 kbl_state_safe() { # kbl_state_safe WHAT VALUE
-    case "$2" in *$'\n'* | *$'\r'*)
-        die "$1 contains a newline, which the run-state file cannot carry: ${2//$'\n'/\\n}"
+    case "$2" in *$'\n'* | *$'\r'* | *$'\x1f'*)
+        die "$1 contains a control character, which the run state cannot carry"
         ;;
     esac
 }
@@ -883,30 +895,30 @@ kbl_instances() {
     sd="$(kbl_statedir)" || return 1
     local d pid port start frozen qbin sf tree name boot kaslr ssh
     for d in /proc/[0-9]*; do
+        { IFS= read -r -d '' qbin <"$d/cmdline"; } 2>/dev/null || continue
+        qbin="${qbin##*/}"
+        [[ "$qbin" == qemu-system-* ]] || continue
         pid="${d#/proc/}"
         port="$(kbl_qemu_gdb_port "$pid")" || continue
-        start="$(kbl_proc_starttime "$pid")" || start=""
-        qbin="$(basename -- "$(head -c 4096 "/proc/$pid/cmdline" 2>/dev/null | tr '\0' '\n' | head -1)")"
+        start="$(kbl_proc_starttime "$pid")" || continue
         kbl_qemu_has_flag "$pid" -S && frozen=1 || frozen=0
         sf="$sd/kbl-run-${port}.env"
+        if [[ "$(kbl_state_get "$sf" KBL_SETTING_UP)" == 1 ]] && kbl_launcher_alive "$sf"; then
+            continue
+        fi
         tree=""
         name=""
         boot=""
         kaslr=""
         ssh=""
-        if [[ -r "$sf" ]]; then
-            local spid sstart
-            spid="$(sed -n 's/^KBL_QEMU_PID=//p' "$sf" | head -1)"
-            sstart="$(sed -n 's/^KBL_QEMU_START=//p' "$sf" | head -1)"
-            # A file that names a different process is about a run that has ended.
-            if [[ -z "$spid" || ("$spid" == "$pid" && (-z "$sstart" || "$sstart" == "$start")) ]]; then
-                tree="$(sed -n 's/^KBL_TREE=//p' "$sf" | head -1)"
-                boot="$(sed -n 's/^KBL_BOOT=//p' "$sf" | head -1)"
-                kaslr="$(sed -n 's/^KBL_KASLR=//p' "$sf" | head -1)"
-                ssh="$(sed -n 's/^KBL_SSH_PORT=//p' "$sf" | head -1)"
-            else
-                sf=""
-            fi
+        local spid sstart
+        spid="$(kbl_state_get "$sf" KBL_QEMU_PID)"
+        sstart="$(kbl_state_get "$sf" KBL_QEMU_START)"
+        if [[ "$spid" == "$pid" && (-z "$sstart" || "$sstart" == "$start") ]]; then
+            tree="$(kbl_state_get "$sf" KBL_TREE)"
+            boot="$(kbl_state_get "$sf" KBL_BOOT)"
+            kaslr="$(kbl_state_get "$sf" KBL_KASLR)"
+            ssh="$(kbl_state_get "$sf" KBL_SSH_PORT)"
         else
             sf=""
         fi
@@ -917,44 +929,32 @@ kbl_instances() {
     done | sort -t"$(printf '\x1f')" -k1,1n
 }
 
-# Remove per-run scratch whose guest is gone.  Two conditions, both required: no
-# live qemu carries that gdb port, AND nothing is listening on it.  The listen
-# check alone (what this used to be) leaves a file forever once an unrelated
-# process takes the port, and removes one that a guest is still using if the
-# listen check races.
+# The caller holds the state directory lock while pruning or claiming ports.
 kbl_prune_state() {
-    local sd
-    sd="$(kbl_statedir)" || return 0
+    local sd="$1"
     local -A live=()
-    local rec p
+    local p f fp
     while IFS=$'\x1f' read -r p _; do [[ -n "$p" ]] && live["$p"]=1; done < <(kbl_instances)
-    local f fp
-    # Every per-run file is named kbl-<what>-<gdb port>[.<suffix>] in the state
-    # directory; run-qemu.sh creates no other.
     for f in "$sd"/kbl-run-*.env "$sd"/kbl-boot-*.img "$sd"/kbl-vars-*.fd \
-        "$sd"/kbl-qmp-*.sock "$sd"/kbl-wsz-*.sock "$sd"/kbl-initrd-*.cpio.gz "$sd"/kbl-tmp-*; do
-        [[ -e "$f" ]] || continue
+        "$sd"/kbl-qmp-*.sock "$sd"/kbl-wsz-*.sock "$sd"/kbl-initrd-*.cpio.gz "$sd"/kbl-tmp-* \
+        "$sd"/kbl-work-*; do
+        [[ -O "$f" && ! -L "$f" ]] || continue
         fp="${f##*/kbl-}"
         fp="${fp#*-}"
         fp="${fp%%.*}"
         [[ "$fp" =~ ^[0-9]+$ ]] || continue
-        # Two owners, and only these two.  A live qemu carrying that gdb port, or
-        # a `run` that has claimed the port and not started qemu yet (its
-        # launcher pid is in the state file, and O_EXCL made that claim atomic).
-        #
-        # NOT "something is listening".  That was the old rule and it is the
-        # failure it was supposed to fix: one unrelated process taking the port
-        # number pinned a dead run's 88-139 MB boot image in tmpfs for ever, and
-        # left its state file for `attach` to read against a later guest.  Who is
-        # listening now says nothing about whose these files are.
         [[ -n "${live[$fp]:-}" ]] && continue
         kbl_launcher_alive "$sd/kbl-run-${fp}.env" && continue
-        rm -f "$f"
+        if [[ -d "$f" && "${f##*/}" == kbl-work-"$fp".* ]]; then
+            rm -rf -- "$f"
+        else
+            rm -f -- "$f"
+        fi
     done
     for f in "$sd"/kbl-ssh-*.claim "$sd"/kbl-qmp-*.claim "$sd"/kbl-persist-*.claim \
         "$sd"/kbl-sysdisk-*.claim; do
-        [[ -e "$f" ]] || continue
-        kbl_launcher_alive "$f" || rm -f "$f"
+        kbl_run_record "$f" || continue
+        kbl_launcher_alive "$f" || rm -f -- "$f"
     done
 }
 
@@ -1015,6 +1015,9 @@ kbl_guest_table() { # kbl_guest_table ROW...
 kbl_pick_guest() {
     local cmd="$1" _want_tree="$2" PORT="$3" PORT_SET="$4" FIRST="$5" LIST="$6"
     KBL_GUEST_ROW=""
+    if [[ $PORT_SET -eq 1 ]]; then
+        PORT="$(kbl_port "$PORT")" || die "$cmd: the gdb port must be between 1 and 65535"
+    fi
     local _r _treeport _n _try _pick _ports
     local -a _rows=() _byport=() _cand=()
     mapfile -t _rows < <(kbl_instances)
@@ -1054,6 +1057,12 @@ kbl_pick_guest() {
         _cand+=("$_r")
     done
 
+    if [[ $LIST -eq 2 ]]; then
+        if [[ ${#_cand[@]} -gt 0 ]]; then
+            printf '%s\n' "${_cand[@]}"
+        fi
+        return 0
+    fi
     if [[ $LIST -eq 1 ]]; then
         if [[ ${#_cand[@]} -eq 0 ]]; then
             echo "no live guest${_want_tree:+ of $(basename "$_want_tree")}"
@@ -1142,6 +1151,12 @@ kbl_pick_guest() {
 
 # One KBL_ key out of a run-state file.  Read, never sourced.
 kbl_state_get() { # kbl_state_get FILE KEY
-    [[ -r "$1" ]] || return 1
-    sed -n "s/^$2=//p" "$1" | head -1
+    kbl_run_record "$1" || return 1
+    local line
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == "$2="* ]] || continue
+        printf '%s\n' "${line#*=}"
+        return 0
+    done <"$1"
+    return 0
 }

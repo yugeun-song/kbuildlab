@@ -145,12 +145,13 @@ fi
 # --json writes JSON and nothing else to stdout; everything else goes to stderr.
 [[ $JSON -eq 1 ]] && exec 3>&1 1>&2
 if [[ $JSON -eq 1 && $LIST -eq 1 ]]; then
+    _rows="$(kbl_pick_guest attach "$_want_tree" "$PORT" "$PORT_SET" "$FIRST" 2)" || exit 1
     while IFS= read -r _row; do
         [[ -n "$_row" ]] || continue
         kbl_row_fields "$_row"
         _bnd="$(kbl_qemu_gdb_bind "$_r_pid")"
         printf '%s\x1f%s\x1f%s\n' "$_row" "$_bnd" "$(kbl_gdb_attached "$_r_port" "$_r_pid" "$_bnd")"
-    done < <(kbl_instances) | python3 -c '
+    done <<<"$_rows" | python3 -c '
 import json, os, sys
 keys = ("port", "pid", "start", "frozen", "qbin", "state", "tree", "label", "boot", "kaslr", "ssh",
         "bind", "dbg")
@@ -193,18 +194,12 @@ else
        tree it is.  Name it:  kbuildlab attach <tree> --port $PORT"
 fi
 
-# The stub serves one client; a second waits in the accept queue rather than
-# being refused.  Say so instead of appearing to hang.
-_dbg="$(kbl_gdb_attached "$PORT" "$_r_pid" "$(kbl_qemu_gdb_bind "$_r_pid")")"
-case "$_dbg" in
-    attached*) warn "attach: :$PORT already has a debugger attached, and the gdbstub serves
-       exactly one client.  This gdb will NOT queue usefully: the kernel completes
-       the handshake, qemu never accepts the socket, and the packets this gdb sends
-       sit unread until its timeout -- after which, if the first client leaves, the
-       late replies arrive one packet out of step and the session fails with a
-       protocol error rather than attaching.  Detach the other client first, or
-       start a second guest:  kbuildlab run $(kbl_tree_label "$tree")" ;;
-esac
+if [[ $JSON -eq 0 ]]; then
+    _dbg="$(kbl_gdb_attached "$PORT" "$_r_pid" "$(kbl_qemu_gdb_bind "$_r_pid")")"
+    case "$_dbg" in
+        attached*) die "attach: :$PORT already has a debugger attached. Detach it or start another guest." ;;
+    esac
+fi
 
 arch="$(kbl_tree_arch "$tree")" || exit 1
 src="$(kbl_tree_src "$tree")" || exit 1

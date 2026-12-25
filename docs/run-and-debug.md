@@ -212,7 +212,10 @@ live guests of v4.6-arm64:
 ## drgn
 
 `run` opens a QMP monitor beside the gdbstub (a Unix socket in the state
-directory plus a TCP port set by `QMP_PORT`) and attaches `-device vmcoreinfo`.
+directory plus a TCP port on `127.0.0.1` set by `QMP_PORT`) and attaches
+`-device vmcoreinfo`. The Unix socket lives in a private per-run directory.
+The TCP monitor has no authentication. Use `--no-qmp` on hosts where local
+users must be unable to control the guest through QMP.
 `kbuildlab drgn` discovers the guest the same way `attach` does and hands `drgn`
 the QMP channel and the tree's `vmlinux`. Unlike the gdbstub, QMP neither
 pauses the guest nor displaces an attached gdb, so `drgn` can inspect a
@@ -229,12 +232,13 @@ The kernel writes the note during `qemu_fw_cfg`'s device initcall after
 `start_kernel` returns. A guest frozen at reset or stopped at `start_kernel`
 has no note yet, and `drgn` constructs its `Program` on connect, so connecting
 too early never recovers. `kbuildlab drgn` probes for the note before handing
-over; `--wait` polls and attaches as soon as the note appears.
+over. `--wait` polls and attaches as soon as the note appears. It exits with an
+error if the note does not appear in time or the monitor stops answering.
 
-`drgn` identifies the guest automatically only over the Unix socket. `--tcp`
-connects over TCP from another host, in which case you must supply the note
-with `-- --vmcoreinfo PATH`. A second `kbuildlab drgn` waits in the listen
-backlog until the first exits because the monitor serves one client at a time.
+`drgn` identifies the guest automatically over the Unix socket. With `--tcp`,
+use `-- --vmcoreinfo PATH` to supply the note. Each monitor serves one client
+at a time. If the selected monitor is busy during the probe, the command exits
+with a timeout.
 
 `scripts/drgn/ops.py` resolves which implementation fills each slot of a
 handler table, combining guest memory with the tree's DWARF:
@@ -265,7 +269,7 @@ gdbstub, drgn reads through QMP, and both view the same machine.
 | --- | --- | --- |
 | drgn alone | `running` | jiffies advance; QMP reads do not stop the guest |
 | gdb attached | `paused` | identical across reads: the stopped state; stays `paused` afterwards |
-| gdb SIGKILLed | `paused`, stub free within ~2s | unchanged; a fresh gdb attaches after `resume` |
+| gdb SIGKILLed | `paused` after QEMU detects the disconnect | unchanged; a fresh gdb attaches after `resume` |
 | drgn SIGKILLed | unchanged | monitor is released; the next session connects |
 | guest killed | unreachable | run state and socket reclaimed by the launcher |
 
@@ -274,16 +278,19 @@ QEMU releases the gdbstub immediately but leaves the guest **paused**, and the
 gdbstub provides no way to restart it. `kbuildlab resume [tree]` restarts the
 guest over QMP. `resume` refuses while a debugger is attached (`--force`
 overrides) and accepts the same `--port`, `--list`, and `--first` discovery
-flags as `attach`. In `attach --list`, a row with `now=paused` and `dbg=-`
-identifies a stranded guest (`started` reflects QEMU's `-S` flag; `now` is the
-live QMP runstate).
+flags as `attach`. It checks that QMP belongs to the chosen QEMU process,
+reads the runstate, and confirms that a resumed guest reaches `running`
+over the same connection. In `attach --list`, a row with `now=paused` and
+`dbg=-` shows a paused guest with a free gdbstub. The `started` column reflects
+QEMU's `-S` flag, and `now` shows the live QMP runstate.
 
 ## The run state
 
 `run` writes its session metadata to `$KBL_STATE_DIR/kbl-run-<port>.env`
-(default `/dev/shm`) atomically via rename. `attach`, `drgn`, and `resume` read
-this file, and editor adapters read it through `attach --json`. Its `KBL_*`
-keys are only added, never renamed. Recorded fields include:
+(default `/dev/shm`) atomically via rename. The launcher reserves GDB, QMP,
+and SSH ports together in that state directory while setting up each guest.
+`attach`, `drgn`, and `resume` read this file, and editor adapters read it
+through `attach --json`. Its `KBL_*` keys are only added, never renamed. Recorded fields include:
 
 - boot mode, root filesystem (`KBL_ROOT`, `KBL_SYSDISK`), and board
   (`KBL_BOARD`);
@@ -300,7 +307,8 @@ keys are only added, never renamed. Recorded fields include:
 ## When a guest dies
 
 A guest ended normally (Ctrl-A X, a closed terminal, or kbuildlab cleanup)
-exits quietly. A guest that crashes is reported directly by kbuildlab:
+exits quietly. If QEMU terminates with a crash signal or receives SIGKILL,
+kbuildlab reports the signal:
 
 ```
 kbuildlab: guest on :1435 died of SIGSEGV -- it did not shut down.
@@ -554,8 +562,10 @@ directory:
 - `machine`: the tree QEMU generates for this run;
 - `firmware`: the tree U-Boot hands to the kernel, captured from guest memory;
 - `custom`: the tree's own edited device tree;
-- `booted`: the tree the kernel actually received on the last boot with
-  `custom`.
+- `booted`: for U-Boot, the tree captured from guest memory on the last boot
+  with `custom`. For direct boot, the tree QEMU produces when the launcher
+  checks the attached tree before boot. Use `bootinfo` to capture the running
+  kernel's copy.
 
 ```
 kbuildlab dt [TREE] [--stage S] [--source|--json]   what is in force, stage paths, and summary

@@ -10,15 +10,15 @@ gone or the timeout passes.
 """
 
 import argparse
-import json
 import os
-import socket
 import struct
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fdt  # noqa: E402
+import qmp  # noqa: E402
 
 INTERVAL = 0.3
 REPLY_TIMEOUT = 5.0
@@ -34,30 +34,28 @@ def alive(pid):
     return True
 
 
-def read_guest(path, addr, size, scratch):
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(REPLY_TIMEOUT)
-        s.connect(path)
-        stream = s.makefile("rb")
-
-        def reply():
-            for line in stream:
-                msg = json.loads(line)
-                if "return" in msg or "error" in msg:
-                    return msg
-            raise ConnectionError("the monitor closed the connection")
-
-        json.loads(stream.readline())
-        s.sendall(b'{"execute":"qmp_capabilities"}\n')
-        reply()
-        s.sendall(
-            json.dumps({"execute": "pmemsave", "arguments": {"val": addr, "size": size, "filename": scratch}}).encode()
-            + b"\n"
-        )
-        if "error" in reply():
-            return None
+def read_guest(monitor, addr, size, scratch, deadline):
+    monitor.ask("pmemsave", deadline, val=addr, size=size, filename=scratch)
     with open(scratch, "rb") as f:
-        return f.read()
+        data = f.read(size + 1)
+    if len(data) != size:
+        raise OSError("short or oversized QMP memory dump")
+    return data
+
+
+def sample(args, scratch, deadline):
+    with qmp.Monitor(args.qmp, deadline) as monitor:
+        head = read_guest(monitor, args.addr, fdt.HEADER, scratch, deadline)
+        magic, total = struct.unpack_from(">II", head)
+        if magic != fdt.MAGIC or not fdt.HEADER < total <= args.limit:
+            return None
+        blob = read_guest(monitor, args.addr, total, scratch, deadline)
+    tree = fdt.parse(blob)
+    if args.bootargs is not None:
+        chosen = tree.node("/chosen")
+        if chosen is None or chosen.text("bootargs") != args.bootargs:
+            return None
+    return blob
 
 
 def main():
@@ -70,45 +68,31 @@ def main():
     ap.add_argument("--pid", type=int)
     ap.add_argument("--timeout", type=float)
     a = ap.parse_args()
-    scratch = a.out + ".part"
-    start, last = time.monotonic(), None
     try:
+        end = qmp.deadline_after(a.timeout) if a.timeout is not None else float("inf")
+    except ValueError as e:
+        ap.error(str(e))
+    if a.pid is not None and a.pid <= 0:
+        ap.error("--pid must be positive")
+
+    last = None
+    with tempfile.TemporaryDirectory(prefix=".kbl-dt-", dir=os.path.dirname(os.path.abspath(a.out))) as tmp:
+        scratch = os.path.join(tmp, "memory")
         while True:
-            if a.pid is not None and not alive(a.pid):
+            now = time.monotonic()
+            if now >= end or (a.pid is not None and not alive(a.pid)):
                 return 1
-            if a.timeout is not None and time.monotonic() - start > a.timeout:
-                return 1
-            time.sleep(INTERVAL)
+            time.sleep(min(INTERVAL, end - now))
             try:
-                head = read_guest(a.qmp, a.addr, fdt.HEADER, scratch)
-                if not head or len(head) < fdt.HEADER:
-                    continue
-                magic, total = struct.unpack(">II", head[:8])
-                if magic != fdt.MAGIC or not fdt.HEADER < total <= a.limit:
-                    last = None
-                    continue
-                blob = read_guest(a.qmp, a.addr, total, scratch)
-                tree = fdt.parse(blob)
-            except (OSError, ValueError, TypeError):
-                last = None
-                continue
-            if a.bootargs is not None:
-                chosen = tree.node("/chosen")
-                if chosen is None or chosen.text("bootargs") != a.bootargs:
-                    last = None
-                    continue
-            if blob != last:
-                last = blob
-                continue
-            with open(scratch, "wb") as f:
-                f.write(blob)
-            os.replace(scratch, a.out)
-            return 0
-    finally:
-        try:
-            os.unlink(scratch)
-        except OSError:
-            pass
+                blob = sample(a, scratch, min(end, qmp.deadline_after(REPLY_TIMEOUT)))
+            except (OSError, ValueError):
+                blob = None
+            if blob is not None and blob == last:
+                if time.monotonic() >= end or (a.pid is not None and not alive(a.pid)):
+                    return 1
+                os.replace(scratch, a.out)
+                return 0
+            last = blob
 
 
 if __name__ == "__main__":
