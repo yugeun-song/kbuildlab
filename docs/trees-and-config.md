@@ -91,26 +91,29 @@ stops and suggests `sync` and `rm`.
 
 ## The lab/ record
 
-Every `config` and `update` records the tree under `lab/trees/ID/` in the
-kbuildlab repository: `tree.conf`, any `config-fragment` and `firmware.conf`,
-and `.config` as written by `savedefconfig` (only the differences from the arch
-defconfig). `lab/workspace/` stores workspace-level files (files at the top of
+Every `config` and `update` saves a local tree snapshot under `lab/trees/ID/`:
+`tree.conf`, any `config-fragment` and `firmware.conf`, and `defconfig` as
+written by `savedefconfig` (only the differences from the arch defconfig).
+Git ignores `lab/trees/`. The shared kernel options for `config --preset`
+live in [`presets/`](presets-and-containers.md#the-debuggability-preset).
+
+`lab/workspace/` stores workspace-level files (files at the top of
 the workspace and at the top of each directory referenced by a `tree.conf`,
 such as rootfs and firmware build scripts) and `sources` (path, URL, and commit
 of each non-kernel checkout such as buildroot). Files over GitHub's 100 MiB
 limit are omitted by name. Records replace the workspace path with
-`@KBL_WORKSPACE@`, so no machine-specific path is committed.
+`@KBL_WORKSPACE@` so they can be restored under a different workspace path.
 
-This layout lets you delete the workspace or clone kbuildlab onto another
-machine and recreate everything:
+To restore on another machine, copy your `lab/trees/` backup into the
+checkout before running:
 
 ```sh
 kbuildlab init --workspace ~/kernels --restore   # files, checkouts, every tree
 kbuildlab sync ID && kbuildlab config ID         # config starts from the record
 ```
 
-`init --restore` never overwrites an existing file and restores each tree under
-its recorded ID. Commit `lab/` to preserve the snapshot.
+`init --restore` restores each tree under its recorded ID and keeps existing
+files.
 
 ## The tree.conf
 

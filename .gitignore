@@ -30,7 +30,8 @@ cscope.*
 .DS_Store
 Thumbs.db
 
-# Local plan and report files in the lab workspace
+# Local tree snapshots and workspace notes
+/lab/trees/
 /lab/workspace/FIRMWARE-PLAN.md
 /lab/workspace/REPORT.md
 
