@@ -3,12 +3,8 @@
 # Sourced by bin/kbuildlab after lib/common.sh.
 
 # ---------------------------------------------------------------- update
-# An update keeps the tree's answers: no --preset, because re-merging the
-# fragments would overwrite answers the operator changed on purpose.  It runs
-# olddefconfig itself, so new symbols take their defaults before anything is
-# reported, and reports two things olddefconfig does not say: what the update
-# changed in the .config, and any preset line the newer source dropped (renamed,
-# moved under another `depends on`, deleted).  Neither is repaired.
+# Resolve the managed configuration with olddefconfig in a staging file.
+# A changed requested option stops the update before the build stage.
 
 # How one .config differs from another, one "new|gone|changed CONFIG_X" per line.
 _config_delta() { # _config_delta OLD NEW
@@ -29,7 +25,7 @@ _config_delta() { # _config_delta OLD NEW
 }
 
 _update_report() { # _update_report TREE BEFORE
-    local tree="$1" before="$2" src cfg arch
+    local tree="$1" before="$2" src cfg
     src="$(kbl_tree_src "$tree")" || exit 1
     cfg="$src/.config"
     [[ -r "$cfg" ]] || return 0
@@ -47,30 +43,6 @@ _update_report() { # _update_report TREE BEFORE
         done
     fi
 
-    # (2) does the .config still say what the preset asked for?  A tree with its
-    # own fragment is checked against that too, in the order cmd_config merges them.
-    local -a frags=("${KBL_REPO}/presets/common.config")
-    arch="$(kbl_tree_arch "$tree")" || exit 1
-    local archpreset="${KBL_REPO}/presets/arch/${arch}.config"
-    [[ "$(kbl_tree_get "$tree" UPSTREAM)" == "mainline" &&
-    -f "${KBL_REPO}/presets/arch/${arch}-mainline.config" ]] \
-        && archpreset="${KBL_REPO}/presets/arch/${arch}-mainline.config"
-    [[ -f "$archpreset" ]] && frags+=("$archpreset")
-    # A kernel older than the preset's reference took it softly; only the
-    # tree's own fragment was a demand there.
-    _older_than_preset "$src" && frags=()
-    [[ -f "$tree/config-fragment" ]] && frags+=("$tree/config-fragment")
-    local out
-    if [[ ${#frags[@]} -eq 0 ]]; then
-        say "preset       taken softly by this kernel; no line of it is a demand here"
-    elif out="$("${KBL_REPO}/presets/verify.sh" "$cfg" "${frags[@]}" 2>&1)"; then
-        say "preset       $(tail -1 <<<"$out")"
-    else
-        warn "preset drift in $(kbl_tree_label "$tree") -- the update did not change these, the newer
-       source did.  Nothing was repaired; re-apply deliberately with
-       'kbuildlab config $(kbl_tree_label "$tree") --preset' if that is what you want:"
-        printf '%s\n' "$out" >&2
-    fi
 }
 
 # One stage of an update, in a subshell so a `die` inside it ends only that
@@ -186,7 +158,7 @@ _update_one() { # _update_one TREE RECORD NOTAGS DIR PID [TAGS-OPTION...]
         _KBL_INDEX_QUEUE+=("$tree"$'\t'"${stale[*]}")
         return "$booted"
     fi
-    # Taken before cmd_config, which merges a tree's own fragment.
+    # Taken before olddefconfig resolves the managed configuration.
     before="$(dirname "$rec")/config.before"
     rm -f "$before"
     [[ -f "$src/.config" ]] && cp -p "$src/.config" "$before"
@@ -322,8 +294,7 @@ _update_warm() { # _update_warm RECORD QUEUE
 
 _update_config() { # _update_config TREE BEFORE
     local src
-    cmd_config "$1"
-    _kmake "$1" olddefconfig >/dev/null || die "olddefconfig failed"
+    _config_apply "$1" refresh || return 1
     src="$(kbl_tree_src "$1")" || exit 1
     [[ -s "$2" ]] && cmp -s "$2" "$src/.config" && touch -r "$2" "$src/.config"
     _update_report "$1" "$2"

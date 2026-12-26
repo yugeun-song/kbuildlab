@@ -46,7 +46,7 @@ kbuildlab init ~/kernels/v6.18-arm64 --arch arm64  # register a tree (--version 
 kbuildlab image                                    # build the container image once
 
 kbuildlab sync   2349                              # fetch kernel source (2349 is an ID prefix)
-kbuildlab config 2349 --preset                     # defconfig + the debuggability preset
+kbuildlab config 2349                              # nearest verified debuggability preset
 kbuildlab build  2349
 kbuildlab run    2349                              # boot, frozen at the reset vector
 kbuildlab attach 2349                              # attach gdb in another terminal
@@ -58,8 +58,8 @@ no options, `update` performs each stage in order:
 
 1. Checks what each tree needs and syncs its source (fast-forwarding a tracked
    branch, never moving a pinned tag).
-2. Keeps your existing `.config` via `olddefconfig`, then reports changed
-   symbols and any preset line dropped by newer source without altering either.
+2. Keeps your managed `.config` via `olddefconfig` and verifies its requested
+   options before building.
 3. Rebuilds the kernel and modules incrementally.
 4. Boots each unverified build (including builds made by `kbuildlab build`) on
    the machines its drivers were scanned on (`BOOT`; see
@@ -154,7 +154,7 @@ lib/cmdline.sh            kernel command line assembly and KASLR option resoluti
 lib/registry.sh           ls/trees, inspect, add, get/set/unset, edit, mv, rm, prune
                           (lib/treeinfo.py reads reported tree metadata)
 lib/build.sh              build container and toolchain; sync, config, build, module staging
-                          (lib/softconfig.py applies the soft preset)
+                          (lib/preset.py selects and verifies release profiles)
 lib/lab.sh                init and lab/ snapshot records
 lib/tags.sh               tags: ctags, cscope, gtags, clangd, and kmx
 lib/update.sh             update orchestration

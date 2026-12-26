@@ -110,7 +110,7 @@ _restore_tree() { # _restore_tree ID
         && say "firmware     its own firmware.conf is back; kbuildlab firmware own $(kbl_tree_label "$root") registers it"
     ok "restored $(kbl_tree_label "$root") from $rec"
     say "source       $(kbl_tree_get "$root" SRC)"
-    say "next         kbuildlab sync $(kbl_tree_label "$root")   (config then starts from the recorded .config)"
+    say "next         kbuildlab sync $(kbl_tree_label "$root")   (config chooses a verified preset for the source)"
 }
 
 # A record spells the workspace's own path as @KBL_WORKSPACE@: it then reads
@@ -226,8 +226,8 @@ _restore_workspace() { # _restore_workspace [ID...]
 # writes it -- only what differs from the arch defconfig, which is how the
 # kernel itself stores a configuration and the form a config change is readable
 # in.  `init --restore` and `config` put them back on any machine.
-_record() { # _record TREE
-    local tree="$1" dst src ws
+_record() { # _record TREE [CONFIG]
+    local tree="$1" dst src ws config
     dst="${KBL_LAB}/trees/$(kbl_tree_id "$tree")"
     src="$(kbl_tree_src "$tree")" || exit 1
     kbl_tree_arch "$tree" >/dev/null || exit 1
@@ -243,8 +243,9 @@ _record() { # _record TREE
     if [[ -f "$tree/firmware.conf" ]]; then
         _lab_copy "$tree/firmware.conf" "$dst/firmware.conf" "$ws" @KBL_WORKSPACE@
     else rm -f "$dst/firmware.conf"; fi
-    [[ -f "$src/.config" ]] || return 0
-    if _kmake "$tree" savedefconfig >/dev/null 2>&1 && [[ -f "$src/defconfig" ]]; then
+    config="${2:-$src/.config}"
+    [[ -f "$config" ]] || return 0
+    if _kmake "$tree" "KCONFIG_CONFIG=$config" savedefconfig >/dev/null 2>&1 && [[ -f "$src/defconfig" ]]; then
         mkdir -p "$(kbl_tree_data "$tree")" && cp -f "$src/defconfig" "$(kbl_tree_data "$tree")/defconfig.snapshot"
         _lab_copy "$src/defconfig" "$dst/defconfig" "$ws" @KBL_WORKSPACE@ && rm -f "$src/defconfig"
         say "recorded     $dst ($(grep -c . "$dst/defconfig") config lines)"

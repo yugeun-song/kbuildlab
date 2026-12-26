@@ -319,16 +319,15 @@ COMMANDS = [
     ),
     Cmd(
         "config",
-        "make or keep .config (the recorded one, the existing one, or defconfig), merge the tree's config-fragment, and with DRIVERS=guest turn off the drivers its guests do not bind",
-        "[TREE] [--preset]",
+        "apply the nearest verified kernel preset and any explicitly supplied fragments",
+        "[TREE] [--preset-version RELEASE] [--fragment PATH] [--reset-fragments]",
         args=["tree"],
-        notes=[TREE_NOTE],
+        notes=[TREE_NOTE, "Fragments are applied in order and kept for future configuration runs."],
         opts=[
-            Opt(
-                "--preset",
-                "apply the debuggability preset; its soft half adds simulated and "
-                "emulated devices and their tracing without moving an existing answer",
-            )
+            Opt("--preset", "apply the automatic preset selection"),
+            Opt("--preset-version", "choose a specific release preset", "RELEASE"),
+            Opt("--fragment", "apply a kernel configuration fragment (repeatable)", "PATH", "file"),
+            Opt("--reset-fragments", "clear saved custom options before applying any new fragments"),
         ],
     ),
     Cmd(
@@ -440,7 +439,7 @@ COMMANDS = [
             "DRIVERS=guest in tree.conf, the default, builds the drivers the tree's guests bind and turns "
             "off every other hardware driver: a symbol defined under drivers/ or sound/ whose objects "
             "declare a device ID table, register no bus and bind by more than driver_override. A driver "
-            "a preset, the config-fragment or a board's KCONFIG names stays, and so does every library "
+            "a preset, a configured fragment or a board's KCONFIG names stays, and so does every library "
             "and framework: one that only unused drivers select keeps the smallest of them. DRIVERS=all "
             "builds every driver. ctags, cscope, gtags and clangd keep what they held before the trim: the "
             "drivers it turns off are read off a dry run (make -n) of the full answers in an objtree of "
@@ -451,7 +450,7 @@ COMMANDS = [
             "lab/trees/ID/drivers, then trims, builds and checks. check boots each scanned machine again and "
             "compares. guest and all set DRIVERS and apply it to .config. update checks every tree it "
             "rebuilt and scans again when a device lost its driver.",
-            "To keep one more driver, name it in the tree's config-fragment (CONFIG_IGB=m).",
+            "To keep one more driver, apply a fragment with kbuildlab config --fragment PATH (CONFIG_IGB=m).",
         ],
         opts=[
             Opt("--all", "every registered tree"),

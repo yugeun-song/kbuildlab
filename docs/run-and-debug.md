@@ -391,8 +391,8 @@ kbuildlab drivers why SYMBOL [TREE]          why one driver is built or not
 driver's address identifies the object file that defines it, and the Makefiles
 map that object to its Kconfig symbol. `lab/trees/ID/drivers` records the bound
 drivers and sysfs bindings for each machine. `config` then disables every
-hardware driver that no machine bound and that no preset, `config-fragment`, or
-board names.
+hardware driver that no machine bound and that no preset, configured fragment,
+or board names.
 
 A hardware driver is defined as a Kconfig symbol under `drivers/` or `sound/`
 whose every object declares a device ID table (`MODULE_DEVICE_TABLE`, or an OF
@@ -407,9 +407,9 @@ named symbol, and no previously disabled symbol may change. A named library
 selected only by unused drivers keeps the smallest of those drivers (`drivers
 show` and `drivers why` report which one). Symbols that depend on a dropped
 driver are dropped with it. The full answers remain in `lab/trees/ID/defconfig`
-and the data directory; `config` restores them first (along with manual edits
-made in the trimmed `.config`) so every trim starts from the full baseline. All
-rules read the kernel's own Kconfig and Makefiles afresh for each tree and
+and the data directory. `config` starts from the selected preset and the
+explicit fragments. `update` starts from the verified full configuration.
+All rules read the kernel's own Kconfig and Makefiles for each tree and
 version.
 
 `kbuildlab update` boots every build not yet verified (including builds made by
@@ -432,12 +432,12 @@ Because each machine boots the same way `run` boots it, devices attached via
 `PCIE_DEVICES`, `LAN_NICS`, `QEMU_ARGS`, and the tree's custom device tree are
 included in the scan. A device attached for a single run (`run --pcie-device
 igb`), or added to the device tree after scanning, needs its driver named in
-`config-fragment` or a fresh scan. U-Boot and device trees need no driver
+`config --fragment PATH` or a fresh scan. U-Boot and device trees need no driver
 scanning: firmware builds separately, and architecture platform symbols (which
 build board DTBs) are never disabled. To retain a driver that no guest binds,
-add it to `config-fragment` (such as `CONFIG_IGB=m`); enabling it only in the
-trimmed `.config` will be undone on the next `config` (with a notice). `drivers
-all` restores all drivers.
+apply a fragment containing a line such as `CONFIG_IGB=m` with
+`kbuildlab config --fragment PATH`. `drivers all` restores the full driver
+configuration.
 
 Code indexes keep everything they held before trimming. Because indexes read
 what a build compiles, kbuildlab collects compile commands for trimmed drivers

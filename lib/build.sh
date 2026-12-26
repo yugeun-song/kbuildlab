@@ -32,7 +32,7 @@ _container_run() { # _container_run WORKDIR [RUN-OPTION...]
     [[ "$(basename "$c")" == podman ]] && _logopt=(--log-driver=none)
     # What the container may write is what the build writes: the active tree's
     # source and data directory, and the working directory when it lies outside
-    # both.  The tree's registry directory (its config-fragment) and this
+    # both.  The tree's registry directory and this
     # repository (the presets) are read-only, and so is any object store the
     # source borrows through git alternates.  Each is mounted at the path it
     # resolves to and, when the caller spells it through a symlink, at that
@@ -379,118 +379,123 @@ cmd_sync() {
 
 # ---------------------------------------------------------------- config
 cmd_config() {
-    local tree preset=0
-    local -a rest=()
+    local tree="" release="" fragment
+    local -a options=()
     while [[ $# -gt 0 ]]; do
-        case "$1" in --preset)
-            preset=1
-            shift
-            ;;
-        *)
-            rest+=("$1")
-            shift
-            ;;
+        case "$1" in
+            --preset) shift ;;
+            --preset-version)
+                [[ -n "${2:-}" && "$2" != -* ]] || die "config: --preset-version needs a release"
+                release="$2"
+                shift 2
+                ;;
+            --fragment)
+                [[ -n "${2:-}" && "$2" != -* ]] || die "config: --fragment needs a file"
+                fragment="$(realpath -e -- "$2")" || die "config: cannot find fragment $2"
+                [[ -f "$fragment" && -r "$fragment" ]] || die "config: cannot read fragment $2"
+                options+=(--fragment "$fragment")
+                shift 2
+                ;;
+            --reset-fragments)
+                options+=(--reset)
+                shift
+                ;;
+            -*) die "config: unknown option '$1'" ;;
+            *)
+                [[ -z "$tree" ]] || die "config: expected one tree"
+                tree="$1"
+                shift
+                ;;
         esac
     done
-    tree="$(kbl_tree "${rest[0]:-}")" || exit 1
-    local arch src
+    [[ -z "$release" ]] || options+=(--release "$release")
+    tree="$(kbl_tree "$tree")" || return 1
+    _config_apply "$tree" profile "${options[@]}"
+}
+
+_config_state() { printf '%s\n' "$(kbl_tree_data "$1")/config-policy.json"; }
+
+_config_policy() { # _config_policy COMMAND TREE CONFIG [OPTION...]
+    local action="$1" tree="$2" config="$3"
+    shift 3
+    python3 -B "$KBL_REPO/lib/preset.py" "$action" --source "$(kbl_tree_src "$tree")" \
+        --state "$(_config_state "$tree")" --config "$config" "$@"
+}
+
+_config_apply() ( # _config_apply TREE profile|refresh [PLAN-OPTION...]
+    local tree="$1" mode="$2" src arch data scratch cfg state record drvfile file storage llvm
+    shift 2
+    src="$(kbl_tree_ksrc "$tree")" || exit 1
     arch="$(kbl_tree_arch "$tree")" || exit 1
-    src="$(kbl_tree_src "$tree")" || exit 1
-    [[ -d "$src" ]] || die "no kernel source at $src -- run: kbuildlab sync $(kbl_tree_label "$tree")"
-    local _KBL_ACTIVE_IMAGE _KBL_ACTIVE_TREE="$tree"
-    _KBL_ACTIVE_IMAGE="$(_tree_image "$tree")"
+    data="$(kbl_tree_data "$tree")"
+    mkdir -p -- "$data" || die "config: cannot write tree data"
+    scratch="$(mktemp -d -p "$src" .kbl-config.XXXXXX)" || die "config: cannot create a staging directory in $src"
+    record=""
+    trap 'rm -rf -- "$scratch"; [[ -z "$record" ]] || rm -f -- "$record"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    cfg="$scratch/.config"
+    state="$scratch/policy.json"
     _llvm_tools "$tree"
 
-    local -a frags=() soft=()
-    [[ -f "$tree/config-fragment" ]] && frags+=("$tree/config-fragment")
-    if [[ $preset -eq 1 ]]; then
-        # A mainline tree may need an arch preset that differs from the stable one
-        # (e.g. riscv dropped compile-time PREEMPT_NONE and reworked ftrace). Use
-        # presets/arch/<arch>-mainline.config when it exists and UPSTREAM=mainline.
-        local archpreset="${KBL_REPO}/presets/arch/${arch}.config"
-        if [[ "$(kbl_tree_get "$tree" UPSTREAM)" == "mainline" &&
-        -f "${KBL_REPO}/presets/arch/${arch}-mainline.config" ]]; then
-            archpreset="${KBL_REPO}/presets/arch/${arch}-mainline.config"
+    if [[ "$mode" == refresh && -f "$src/.config" ]]; then
+        _config_policy guard "$tree" "$src/.config" --refresh || exit 1
+        cp -- "$src/.config" "$cfg" && cp -- "$(_config_state "$tree")" "$state" || exit 1
+        local olddrv="$(_drv_work "$tree")"
+        if [[ -f "$olddrv/trim.json" ]]; then
+            mkdir -- "$scratch/previous-drivers" || exit 1
+            cp -- "$olddrv"/{trim.json,full.config,guest.config} "$scratch/previous-drivers/" || exit 1
+            _drv_untrim "$tree" "$cfg" "$scratch/previous-drivers" || exit 1
         fi
-        soft=("${KBL_REPO}"/presets/soft/*.config)
-        [[ -f "${KBL_REPO}/presets/arch/${arch}.soft.config" ]] \
-            && soft+=("${KBL_REPO}/presets/arch/${arch}.soft.config")
-        # The bus the tree's system disk sits on (tree.conf STORAGE) decides which
-        # drivers must be built in to mount the root file system.
-        local storage
-        storage="$(kbl_tree_get "$tree" STORAGE)"
-        local -a stfrag=()
-        if [[ -n "$storage" ]]; then
-            [[ -f "${KBL_REPO}/presets/storage/${storage}.config" ]] \
-                || die "STORAGE=$storage in $tree/tree.conf names no presets/storage/${storage}.config"
-            stfrag=("${KBL_REPO}/presets/storage/${storage}.config")
-        fi
-        if _older_than_preset "$src"; then
-            # The hard preset names symbols a kernel older than the one it was
-            # verified on lacks or restricts; there it is taken as wishes.
-            soft=("${KBL_REPO}/presets/common.config" "$archpreset" "${stfrag[@]+"${stfrag[@]}"}" "${soft[@]}")
-            say "preset       $(kbl_tree_label "$tree") predates the preset's reference kernel; taken softly"
-        else
-            frags=("${KBL_REPO}/presets/common.config" "$archpreset" "${stfrag[@]+"${stfrag[@]}"}" "${frags[@]+"${frags[@]}"}")
-        fi
-    fi
-
-    # A trimmed .config (DRIVERS=guest) gets its full answers back before
-    # anything is merged into it; the guest's drivers are trimmed from them last.
-    _drv_untrim "$tree"
-    local rec="${KBL_LAB}/trees/$(basename "$tree")/defconfig"
-    if [[ ! -f "$src/.config" && -f "$rec" ]]; then
-        say "restoring    the recorded config, $rec"
-        _lab_copy "$rec" "$src/.config" @KBL_WORKSPACE@ "$(kbl_workspace_opt || echo @KBL_WORKSPACE@)" \
-            || die "cannot copy $rec"
-        _kmake "$tree" olddefconfig || die "olddefconfig failed"
-    elif [[ ! -f "$src/.config" ]]; then
-        say "defconfig    $(_karch "$arch")"
-        _kmake "$tree" defconfig || die "defconfig failed"
     else
-        say "keeping      the existing .config"
+        storage="$(kbl_tree_get "$tree" STORAGE)"
+        llvm="$(_tree_llvm "$tree")" || exit 1
+        [[ -z "$llvm" ]] || set -- --llvm "$@"
+        python3 -B "$KBL_REPO/lib/preset.py" plan --source "$src" --arch "$arch" --storage "$storage" \
+            --previous "$(_config_state "$tree")" --state "$state" --output "$scratch/fragment" "$@" || exit 1
+        _kmake "$tree" "KCONFIG_CONFIG=$cfg" defconfig || die "config: $arch defconfig failed"
+        local _KBL_ACTIVE_TREE="$tree" _KBL_ACTIVE_IMAGE
+        _KBL_ACTIVE_IMAGE="$(_tree_image "$tree")"
+        _in_container "$scratch" env "KCONFIG_CONFIG=$cfg" "$src/scripts/kconfig/merge_config.sh" \
+            -m "$cfg" "$scratch/fragment" || die "config: fragment merge failed for $arch"
     fi
 
-    if [[ ${#frags[@]} -gt 0 && -n "${frags[0]:-}" ]]; then
-        say "merging      ${#frags[@]} fragment(s)"
-        _in_container "$src" ./scripts/kconfig/merge_config.sh -m .config "${frags[@]}" \
-            || die "merge_config failed"
-        _kmake "$tree" olddefconfig || die "olddefconfig failed"
-        # The whole point: read it back.  A fragment line whose depends-on was
-        # unmet is dropped in silence, and the build then succeeds without it.
-        "${KBL_REPO}/presets/verify.sh" "$src/.config" "${frags[@]}" \
-            || die "the .config does not match what was asked for (above)"
+    _kmake "$tree" "KCONFIG_CONFIG=$cfg" olddefconfig || die "config: olddefconfig failed for $arch"
+    local -a verify=(python3 -B "$KBL_REPO/lib/preset.py" verify --source "$src" --state "$state" --config "$cfg")
+    "${verify[@]}" --stage olddefconfig || exit 1
+
+    cp -- "$cfg" "$scratch/full.config" || exit 1
+    _drv_trim "$tree" "$cfg" "$scratch/drivers" "$state" || die "config: driver trimming failed"
+    "${verify[@]}" --stage "final configuration" --seal || exit 1
+    record="$(mktemp -p "$data" .config-policy.XXXXXX)" || exit 1
+    cp -- "$state" "$record" || exit 1
+    if [[ -f "$src/.config" ]]; then
+        cp -p -- "$src/.config" "$scratch/previous" || die "config: cannot save the existing .config"
     fi
-
-    if [[ ${#soft[@]} -gt 0 ]]; then
-        say "enabling     what the soft presets name, moving no existing answer"
-        _container_run "$src" || exit 1
-        _kmake_args "$tree"
-        python3 "${KBL_REPO}/lib/softconfig.py" --config "$src/.config" --source "$src" \
-            --olddefconfig "$(printf '%q ' "${_KBL_RUN[@]}" "${_KBL_MAKE[@]}" olddefconfig)" \
-            "${soft[@]}" || die "the soft presets could not be applied"
+    if ! cmp -s "$cfg" "$src/.config"; then
+        mv -fT -- "$cfg" "$src/.config" || die "config: cannot install .config"
     fi
-    # The record is of the full answers; the .config left behind is the guest's.
-    _record "$tree"
-    _drv_trim "$tree"
-}
-
-# A kernel's VERSION.PATCHLEVEL as one number, read from its own Makefile.
-_kversion() { # _kversion SRC
-    awk '/^VERSION *=/ {v = $3} /^PATCHLEVEL *=/ {p = $3} END {if (v != "") print v * 1000 + p}' \
-        "$1/Makefile"
-}
-
-# Whether a kernel predates the one the hard presets were verified on, which
-# presets/common.config names in its own header.
-_older_than_preset() { # _older_than_preset SRC
-    local ref kv
-    ref="$(sed -n 's/.*[Vv]erified against Linux \([0-9]*\)\.\([0-9]*\).*/\1 \2/p' \
-        "${KBL_REPO}/presets/common.config" | head -1 | awk '{print $1 * 1000 + $2}')"
-    [[ -n "$ref" ]] || die "presets/common.config does not say which kernel it was verified against"
-    kv="$(_kversion "$1")"
-    [[ -n "$kv" && "$kv" -lt "$ref" ]]
-}
+    if ! mv -fT -- "$record" "$(_config_state "$tree")"; then
+        if [[ -f "$scratch/previous" ]]; then
+            mv -fT -- "$scratch/previous" "$src/.config"
+        else
+            rm -f -- "$src/.config"
+        fi
+        die "config: cannot install the verification record"
+    fi
+    record=""
+    drvfile="$(_drv_work "$tree")"
+    mkdir -p -- "$drvfile" || die "config: cannot write driver state"
+    for file in trim.json full.config guest.config requested.config; do
+        if [[ -f "$scratch/drivers/$file" ]]; then
+            mv -fT -- "$scratch/drivers/$file" "$drvfile/$file" || die "config: cannot install $file"
+        else
+            rm -f -- "$drvfile/$file"
+        fi
+    done
+    _record "$tree" "$scratch/full.config"
+)
 
 # ---------------------------------------------------------------- build
 _kbl_jobs() {
@@ -513,7 +518,7 @@ _build_inputs() { # _build_inputs TREE
         | while IFS= read -r -d '' e; do printf '%s %s\n' "$e" "$(stat -c '%s %Y' -- "$src/${e:3}" 2>/dev/null)"; done \
         | sha1sum | cut -c1-40)"
     printf 'config %s\n' "$(sha1sum <"$src/.config" 2>/dev/null | cut -c1-40)"
-    printf 'tree %s\n' "$(cat "$tree/tree.conf" "$tree/config-fragment" 2>/dev/null | sha1sum | cut -c1-40)"
+    printf 'tree %s\n' "$(sha1sum <"$tree/tree.conf" | cut -c1-40)"
     printf 'image %s\n' "$("$c" image inspect --format '{{.Id}}' "$(_tree_image "$tree")" 2>/dev/null)"
     _ext_dirs "$tree"
     for d in ${_KBL_EXT[@]+"${_KBL_EXT[@]}"}; do
@@ -679,7 +684,16 @@ cmd_build() {
     src="$(kbl_tree_ksrc "$tree")" || exit 1
     name="$(kbl_tree_label "$tree")"
     _unkeep "$tree" || exit 1
-    [[ -f "$src/.config" ]] || die "no .config in $src -- run: kbuildlab config $name --preset"
+    [[ -f "$src/.config" ]] || die "no .config in $src -- run: kbuildlab config $name"
+    local arg
+    for arg in "${mkargs[@]}"; do
+        case "$arg" in
+            *config | CONFIG_*=* | KCONFIG_*=* | KBUILD_KCONFIG=* | KBUILD_OUTPUT=* | O=* | ARCH=* | SRCARCH=*)
+                die "build: '$arg' changes the configuration or its location; use kbuildlab config --fragment"
+                ;;
+        esac
+    done
+    _config_policy guard "$tree" "$src/.config" || exit 1
     _llvm_tools "$tree"
     jobs="$(_kbl_jobs)" || exit 1
     if _build_moved "$tree"; then
@@ -725,6 +739,7 @@ cmd_build() {
             fi
         fi
         [[ -f "$src/vmlinux" ]] || die "build reported success but produced no vmlinux"
+        _config_policy guard "$tree" "$src/.config" || exit 1
         if [[ ${#mkargs[@]} -eq 0 ]]; then
             _src_head "$src" >"$(_built_rec "$tree")"
             [[ -z "$identity" ]] || printf '%s\n' "$identity" >"$(_built_with "$tree")"

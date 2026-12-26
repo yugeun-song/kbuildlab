@@ -94,8 +94,9 @@ stops and suggests `sync` and `rm`.
 Every `config` and `update` saves a local tree snapshot under `lab/trees/ID/`:
 `tree.conf`, any `config-fragment` and `firmware.conf`, and `defconfig` as
 written by `savedefconfig` (only the differences from the arch defconfig).
-Git ignores `lab/trees/`. The shared kernel options for `config --preset`
-live in [`presets/`](presets-and-containers.md#the-debuggability-preset).
+Git ignores `lab/trees/`. The shared kernel options for `config` live in
+[`presets/`](presets-and-containers.md#the-debuggability-preset). Pass any
+local fragment with `config --fragment PATH` to apply it.
 
 `lab/workspace/` stores workspace-level files (files at the top of
 the workspace and at the top of each directory referenced by a `tree.conf`,
@@ -109,7 +110,7 @@ checkout before running:
 
 ```sh
 kbuildlab init --workspace ~/kernels --restore   # files, checkouts, every tree
-kbuildlab sync ID && kbuildlab config ID         # config starts from the record
+kbuildlab sync ID && kbuildlab config ID         # config selects a preset for the source
 ```
 
 `init --restore` restores each tree under its recorded ID and keeps existing

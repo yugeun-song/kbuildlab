@@ -155,9 +155,10 @@ KCFLAGS=-g3
 # --- device drivers ----------------------------------------------------------
 # DRIVERS=guest, the default, builds the drivers this tree's guests bind, as
 # `kbuildlab drivers scan` measured them, and turns the other hardware drivers
-# off; every library and framework stays, and so does a driver a preset or the
-# config-fragment names (CONFIG_IGB=m).  DRIVERS=all builds every driver the
-# configuration has.  `kbuildlab drivers guest|all` sets it and applies it.
+# off. Libraries, frameworks, and drivers named by a preset or a fragment
+# applied with `kbuildlab config --fragment` stay (CONFIG_IGB=m).
+# DRIVERS=all keeps every driver in the configuration.
+# `kbuildlab drivers guest|all` sets the mode and applies it.
 # DRIVERS=all
 
 # --- a u-boot boot -------------------------------------------------------------

@@ -81,10 +81,9 @@ ${KBL_Y}Build:${KBL_0}
                                             then a summary
   ${KBL_C}kbuildlab sync${KBL_0}   [TREE]                   fetch, and fast-forward to the newest
                                             patch level of the tracked version
-  ${KBL_C}kbuildlab config${KBL_0} [TREE] [--preset]        apply the debuggability preset; its soft
-                                            half adds simulated and emulated devices
-                                            and their tracing without moving an
-                                            existing answer
+  ${KBL_C}kbuildlab config${KBL_0} [TREE] [--preset-version RELEASE] [--fragment PATH] [--reset-fragments]
+                                            apply the nearest verified preset and
+                                            explicit kernel options
   ${KBL_C}kbuildlab build${KBL_0}  [TREE] [--ext-only|--fresh] [-- MAKE ARGS]
                                             build in the container, then the tree's
                                             EXT_MODULES; --ext-only builds just those,

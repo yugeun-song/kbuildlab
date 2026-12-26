@@ -892,7 +892,7 @@ def cmd_trim(a):
             if is_on(v) and not T.on(sym):
                 print(
                     "hand-set     CONFIG_%s=%s is off again: nothing bound or named needs it; "
-                    "name it in the tree's config-fragment to keep it" % (sym, v)
+                    "apply it with kbuildlab config --fragment to keep it" % (sym, v)
                 )
     for r in unresolved:
         print("unresolved   %s: %s is gone from this kernel; its device is held by the boot check" % (r[3], r[5]))

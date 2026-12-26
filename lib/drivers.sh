@@ -14,33 +14,26 @@ _drv_record() { printf '%s\n' "${KBL_LAB}/trees/$(kbl_tree_id "$1")/drivers"; }
 _drv_srcarch() { case "$1" in x86_64) echo x86 ;; riscv64) echo riscv ;; *) echo "$1" ;; esac }
 
 _drv_boards() { # _drv_boards TREE: the boards whose KCONFIG its .config carries
-    local tree="$1" arch src b s ok
+    local tree="$1" arch src b s ok config="${2:-}"
     arch="$(kbl_tree_arch "$tree")" || exit 1
     src="$(kbl_tree_src "$tree")" || exit 1
+    config="${config:-$src/.config}"
     for b in "$KBL_REPO"/boards/*.conf; do
         [[ -f "$b" && "$(kbl_conf_get "$b" ARCH)" == "$arch" ]] || continue
         ok=1
-        for s in $(kbl_conf_get "$b" KCONFIG); do grep -Eqx "${s}=[ym]" "$src/.config" 2>/dev/null || ok=0; done
+        for s in $(kbl_conf_get "$b" KCONFIG); do grep -Eqx "${s}=[ym]" "$config" 2>/dev/null || ok=0; done
         [[ $ok -eq 1 ]] && basename "$b" .conf
     done
     return 0
 }
 
-_drv_named() { # _drv_named TREE: every file whose =y and =m lines name a driver to keep
-    local tree="$1" arch storage b
-    arch="$(kbl_tree_arch "$tree")" || exit 1
-    printf '%s\n' "$KBL_REPO/presets/common.config"
-    if [[ "$(kbl_tree_get "$tree" UPSTREAM)" == mainline && -f "$KBL_REPO/presets/arch/$arch-mainline.config" ]]; then
-        printf '%s\n' "$KBL_REPO/presets/arch/$arch-mainline.config"
-    elif [[ -f "$KBL_REPO/presets/arch/$arch.config" ]]; then
-        printf '%s\n' "$KBL_REPO/presets/arch/$arch.config"
-    fi
-    [[ -f "$KBL_REPO/presets/arch/$arch.soft.config" ]] && printf '%s\n' "$KBL_REPO/presets/arch/$arch.soft.config"
-    printf '%s\n' "$KBL_REPO"/presets/soft/*.config
-    storage="$(kbl_tree_get "$tree" STORAGE)"
-    [[ -n "$storage" && -f "$KBL_REPO/presets/storage/$storage.config" ]] && printf '%s\n' "$KBL_REPO/presets/storage/$storage.config"
-    [[ -f "$tree/config-fragment" ]] && printf '%s\n' "$tree/config-fragment"
-    while IFS= read -r b; do printf '%s\n' "$KBL_REPO/boards/$b.conf"; done < <(_drv_boards "$tree")
+_drv_named() { # _drv_named TREE [CONFIG REQUESTED]
+    local tree="$1" config="${2:-}" requested="${3:-}" board
+    requested="${requested:-$(_drv_work "$tree")/requested.config}"
+    [[ ! -f "$requested" ]] || printf '%s\n' "$requested"
+    while IFS= read -r board; do
+        printf '%s\n' "$KBL_REPO/boards/$board.conf"
+    done < <(_drv_boards "$tree" "$config")
 }
 
 # The machines a scan boots: the tree's own with every controller kbuildlab
@@ -84,14 +77,16 @@ _drv_idle() { # _drv_idle TREE: no guest of it runs on the disks a boot here tak
     return 0
 }
 
-# The full answers are in .config; leave the guest's there.  Without a scan, or
-# when the guest's answers cannot be settled, .config keeps every driver.
-_drv_trim() { # _drv_trim TREE
-    local tree="$1" src arch work rec _KBL_ACTIVE_IMAGE _KBL_ACTIVE_TREE="$1"
+# Keep the complete configuration when there is no scan. Apply a scanned
+# profile only after Kconfig settles it and the requested values survive.
+_drv_trim() { # _drv_trim TREE [CONFIG WORK STATE]
+    local tree="$1" src arch work rec config="${2:-}" state="${4:-}" _KBL_ACTIVE_IMAGE _KBL_ACTIVE_TREE="$1"
     local -a named=()
     src="$(kbl_tree_src "$tree")" || exit 1
     arch="$(kbl_tree_arch "$tree")" || exit 1
-    work="$(_drv_work "$tree")"
+    config="${config:-$src/.config}"
+    work="${3:-$(_drv_work "$tree")}"
+    state="${state:-$(_config_state "$tree")}"
     rec="$(_drv_record "$tree")"
     rm -f "$work/trim.json" "$work/full.config" "$work/guest.config"
     _drv_mode "$tree"
@@ -104,32 +99,34 @@ _drv_trim() { # _drv_trim TREE
         return 0
     fi
     mkdir -p "$work" || die "cannot write $work"
+    python3 -B "$KBL_REPO/lib/preset.py" fragment --state "$state" >"$work/requested.config" || return 1
     _KBL_ACTIVE_IMAGE="$(_tree_image "$tree")"
     _container_run "$src" || exit 1
     _kmake_args "$tree"
-    mapfile -t named < <(_drv_named "$tree")
+    mapfile -t named < <(_drv_named "$tree" "$config" "$work/requested.config")
     if ! python3 "$KBL_REPO/lib/drivers.py" trim --source "$src" --srcarch "$(_drv_srcarch "$arch")" \
-        --config "$src/.config" --work "$work" --needs "$rec" --named "${named[@]}" \
+        --config "$config" --work "$work" --needs "$rec" --named "${named[@]}" \
         --olddefconfig "$(printf '%q ' "${_KBL_RUN[@]}" "${_KBL_MAKE[@]}")" | sed 's/^/  /'; then
         rm -f "$work/trim.json" "$work/full.config" "$work/guest.config"
-        warn "drivers: the guest's configuration of $(kbl_tree_label "$tree") did not settle (above); this build keeps every driver"
-        return 0
+        warn "drivers: Kconfig could not settle the guest profile for $(kbl_tree_label "$tree") (above)"
+        return 1
     fi
-    cp -f "$work/guest.config" "$src/.config" || die "cannot write $src/.config"
+    python3 -B "$KBL_REPO/lib/preset.py" verify --source "$src" --state "$state" --config "$work/guest.config" \
+        --stage "driver trimming" || return 1
+    cp -f "$work/guest.config" "$config" || die "cannot write $config"
+    if [[ -z "${2:-}" ]]; then _config_policy verify "$tree" "$config" --seal || return 1; fi
 }
 
 # Put the full answers back into .config, with what was set there by hand since.
-_drv_untrim() { # _drv_untrim TREE
-    local src work
+_drv_untrim() { # _drv_untrim TREE [CONFIG WORK]
+    local src work config
     src="$(kbl_tree_src "$1")" || exit 1
-    work="$(_drv_work "$1")"
-    [[ -f "$work/trim.json" ]] || return 0
-    if [[ ! -f "$src/.config" ]]; then
-        rm -f "$work/trim.json" "$work/full.config" "$work/guest.config"
-        return 0
-    fi
-    python3 "$KBL_REPO/lib/drivers.py" untrim --config "$src/.config" --work "$work" \
-        || die "cannot put the full configuration back into $src/.config"
+    work="${3:-$(_drv_work "$1")}"
+    config="${2:-$src/.config}"
+    [[ -f "$work/trim.json" && -f "$config" ]] || return 0
+    python3 "$KBL_REPO/lib/drivers.py" untrim --config "$config" --work "$work" \
+        || die "cannot put the full configuration back into $config"
+    if [[ -z "${2:-}" ]]; then _config_policy verify "$1" "$config" --seal || return 1; fi
 }
 
 _drv_boot() { # _drv_boot TREE OUT NAME WALK OPTION...: boot one profile
@@ -149,7 +146,8 @@ _drv_scan() { # _drv_scan TREE
     work="$(_drv_work "$tree")"
     out="$work/scan"
     _drv_idle "$tree"
-    _drv_untrim "$tree"
+    _config_policy guard "$tree" "$src/.config" || return 1
+    _drv_untrim "$tree" || return 1
     rm -f "$work/trim.json" "$work/full.config" "$work/guest.config"
     say "drivers      scanning $(kbl_tree_label "$tree"): every driver built, then each machine booted"
     cmd_build "$tree" || return 1
@@ -173,7 +171,7 @@ _drv_scan() { # _drv_scan TREE
     say "recorded     $(_drv_record "$tree") ($(grep -c $'^driver\t' "$out/needs") bound driver(s) on $(grep -c $'^profile\t' "$out/needs") machine(s))"
     _drv_mode "$tree"
     [[ "$_KBL_DRV_MODE" == guest ]] || return 0
-    _drv_trim "$tree"
+    _drv_trim "$tree" || return 1
     cmd_build "$tree" || return 1
     _drv_check "$tree"
 }
@@ -336,7 +334,7 @@ _drv_set_mode() { # _drv_set_mode TREE guest|all
         _kbl_conf_set "$tree/tree.conf" DRIVERS "$mode"
         ok "$(kbl_tree_label "$tree") DRIVERS=$mode"
     fi
-    cmd_config "$tree"
+    _config_apply "$tree" refresh || return 1
     say "next         kbuildlab build $(kbl_tree_label "$tree"), or kbuildlab update"
 }
 

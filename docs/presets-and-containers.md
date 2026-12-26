@@ -2,40 +2,56 @@
 
 ## The debuggability preset
 
-`presets/` holds a kernel configuration designed to expose as much runtime and
-debug information as the kernel can produce. The preset is split into separate
-layers because a simple shared/per-arch split fails on architecture-specific
-and soft options.
+The shared, architecture, and device fragments under `presets/` describe
+the debuggability features that kbuildlab targets. `releases.json` records
+the compatibility adjustments found by running Kconfig for each supported
+release and architecture.
 
-| File | Purpose |
+| Reference series | Targets |
 | --- | --- |
-| `common.config` | Options all three architectures can set identically |
-| `arch/<arch>.config` | Options that look shared but differ per architecture, plus arch-specific options |
-| `soft/*.config`, `arch/<arch>.soft.config` | Simulated devices, emulated controller drivers, and their tracers (applied softly) |
-| `storage/<bus>.config` | Drivers required built-in for a root filesystem on `STORAGE` (applied hard) |
-| `verify.sh` | Reads `.config` back and fails if any hard option did not survive |
+| 4.4, 4.6 (4.6.7), 4.9, 4.14 | x86_64, arm64 |
+| 4.19, 5.4, 5.10, 5.15 | x86_64, arm64, riscv64 |
+| 6.1, 6.6, 6.12, 6.18, 7.3, 7.4 | x86_64, arm64, riscv64 |
 
-When a tree tracks `UPSTREAM=mainline`, `arch/<arch>-mainline.config` replaces
-`arch/<arch>.config` where mainline has diverged from the pinned release
-(riscv64 ships one).
+`kbuildlab config TREE` starts from the checked-out kernel's architecture
+`defconfig`. It selects the closest available profile using the major and
+minor release in the source Makefile. It prefers the same major release and
+the older profile when distances tie. `--preset-version RELEASE` selects a
+specific profile. The legacy `--preset` flag uses automatic selection.
 
-`lib/softconfig.py` applies the soft layer after the hard layer without
-overwriting answers already present in `.config`. A line that would force a
-modular subsystem to be built in is lowered to a module or left off, and a line
-for a missing or promptless symbol is skipped. One soft list therefore works
-across every kernel version and arch defconfig, and `config` prints the outcome
-of each symbol (enabled, lowered, modular, or off due to a missing dependency).
-Kernels older than the release `common.config` was verified against apply the
-hard layer softly as well, which lets v4.6 share the same presets.
+Use one or more `--fragment PATH` options to set personal options on any
+supported profile. Later fragments replace earlier values of the same
+symbol. kbuildlab saves the explicit choices for later config runs.
+`--reset-fragments` clears them before applying any fragments on the current
+command line. Existing per-tree fragments can be passed by path. The
+registry and local snapshots serve as storage for those files.
 
-Every hard line was verified against Linux 6.12. Promptless symbols are omitted
-intentionally because `make olddefconfig` recomputes them from their selectors
-and discards manual settings. `verify.sh` catches options whose `depends on`
-clauses are unmet (which kbuild otherwise drops silently, leaving the feature
-absent at runtime), making `kbuildlab config --preset` fail loudly. Options
-that require the other compiler (`CC_IS_GCC` vs `CC_IS_CLANG`) are reported as
-`COMPILER` and do not fail verification; under clang, those are
-`DEBUG_SECTION_MISMATCH` and `READABLE_ASM`.
+```sh
+kbuildlab config TREE --preset-version 6.18 --fragment ./kernel-local.config
+kbuildlab config TREE --fragment ./additional-tracing.config
+kbuildlab config TREE --reset-fragments
+```
+
+kbuildlab runs `olddefconfig` on a staged configuration and compares every
+requested value with its result. A missing symbol, a different value, or
+an unmet dependency makes the command fail with a nonzero status. The
+diagnostic reports the stage, requested and resolved values, and the
+definition and dependencies found in the target Kconfig. A failed
+configuration keeps the previous `.config` and saved choices.
+
+`build` checks that the active configuration matches the last verified
+configuration. `update` keeps that configuration and checks the same
+requests after `olddefconfig`. Use `config` to choose a new profile or change
+options. Trees created before this policy need an initial `config` run to
+record their verified settings.
+
+Profiles record unavailable settings once per tested release and
+architecture. For example, 4.6 still enables printk timestamps, ftrace,
+and the BPF syscall and JIT. BTF is unavailable in 4.6. The base 4.19
+riscv64 profile also lacks the BPF JIT. From 5.4 through 5.15 the profiles
+select the legacy debug-info options that let those kernels generate BTF.
+For a release between profiles, Kconfig checks the selected profile on the
+actual source. A failed value on that source is reported as a failure.
 
 ### What it buys
 
@@ -80,11 +96,11 @@ that require the other compiler (`CC_IS_GCC` vs `CC_IS_CLANG`) are reported as
   bit-banged I2C and SPI over GPIO, and common I2C/SPI peripheral drivers
   (LM75/TMP105, TMP421, EMC1413, AT24, DS1307/DS1338, PCA953x, DPS310, SPI
   NOR).
-- **Root disk drivers.** `kbuildlab config --preset` merges
+- **Root disk drivers.** `kbuildlab config` merges
   `storage/<bus>.config` for the tree's `STORAGE` (`virtio`, `nvme`, `emmc`) as
   a hard fragment so the root disk driver is built in.
-- **Observability.** `soft/observability.config` enables `DYNAMIC_DEBUG`,
-  `GENERIC_IRQ_DEBUGFS`, `SCHEDSTATS` (for `perf sched`), `usbmon`, drop
+- **Observability.** The shared profile includes printk timestamps and
+  `DYNAMIC_DEBUG`. The observability fragment adds `GENERIC_IRQ_DEBUGFS`, `SCHEDSTATS` (for `perf sched`), `usbmon`, drop
   monitor, `pktgen`, `mac80211` trace events, and debugfs views for block,
   NVMe, SCSI, V4L2, and ALSA.
 
@@ -111,9 +127,10 @@ is available on demand without running checks on every boot.
   absent), so in-guest `perf record -e mem:...` and `ptrace` watchpoints are
   refused. QEMU gdbstub debugging is unaffected because QEMU enforces `watch`
   (and gdbtools' `kw`) inside the emulator.
-- **riscv64 ftrace and preemption are mutually exclusive.**
+- **Older riscv64 kernels constrain ftrace and preemption.**
   `HAVE_FUNCTION_TRACER` is selected only when `!XIP_KERNEL && !PREEMPTION`,
-  and Kconfig silently stops offering ftrace without warning.
+  on kernels such as 6.12. Profiles for 6.18 and newer allow the kernel's
+  preemptible model.
 - **arm64 and riscv64 lack `DYNAMIC_FTRACE_WITH_REGS`**, making `FPROBE`,
   `KPROBES_ON_FTRACE`, and BPF `kprobe_multi` unavailable on both.
 - **arm64 loses BPF trampolines under CFI.**
