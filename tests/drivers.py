@@ -6,8 +6,9 @@
 The tree has a bus core, hardware drivers of every kind the rules tell apart,
 libraries only some of them select, a symbol outside drivers/, satellites and
 options.  olddefconfig is the kernel's own: scripts/kconfig/conf from
-$KBL_KCONFIG_CONF, else from any registered tree that has built one; without
-one those checks are skipped and the last line says so.
+$KBL_KCONFIG_CONF, else from any registered tree that has built one and is new
+enough to read the made-up tree's Kconfig; without one those checks are skipped
+and the last line says so.
 """
 
 import contextlib
@@ -231,6 +232,15 @@ def make_tree(root):
             f.write(text)
 
 
+def reads_modules(conf):
+    """An old kernel's conf, v4.6's for one, stops at the `modules` attribute."""
+    with tempfile.TemporaryDirectory(prefix="kbl-conf-") as probe:
+        with open(os.path.join(probe, "Kconfig"), "w") as f:
+            f.write('config MODULES\n\tbool "modules"\n\tmodules\n')
+        r = subprocess.run([conf, "--olddefconfig", "Kconfig"], cwd=probe, capture_output=True)
+        return r.returncode == 0
+
+
 def find_conf():
     given = os.environ.get("KBL_KCONFIG_CONF")
     if given:
@@ -240,7 +250,7 @@ def find_conf():
     for tree in r.stdout.split():
         src = subprocess.run([kbl, "get", tree, "SRC"], capture_output=True, text=True).stdout.strip()
         cand = os.path.join(src, "scripts", "kconfig", "conf")
-        if src and os.access(cand, os.X_OK) and subprocess.run([cand, "--help"], capture_output=True).returncode == 1:
+        if src and os.access(cand, os.X_OK) and reads_modules(cand):
             return cand
     return None
 
