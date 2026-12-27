@@ -143,9 +143,12 @@ to the initramfs in every boot mode; under `ROOT=disk`, `run` writes
 `/modules.cpio.gz` onto the system disk's boot partition beside the kernel, and
 the rootfs extracts it at boot. An init script inside the archive removes the
 modules that an earlier build left on the disk, and loads those that attached
-devices request, as udev would, so emulated controllers bind automatically. If
-the staged archive is older than the build's modules, `run` skips the archive
-and prints a notice.
+devices request, as udev would, so emulated controllers bind automatically. It
+also removes the rootfs's record of the extracted archive
+(`/lib/modules/.kbl-boot.sha256`) until the files are on the disk, so a guest
+that is killed right after its first boot extracts them again. If the staged
+archive is older than the build's modules, `run` skips the archive and prints a
+notice.
 
 QEMU reads an eMMC at 5 MB/s, because it handles each byte on its own. With
 `STORAGE=emmc`, `run` therefore writes the kernel gzipped (`/Image.gz`) for

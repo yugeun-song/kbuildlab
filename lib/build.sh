@@ -896,9 +896,16 @@ if cd "/lib/modules/$(uname -r)" 2>/dev/null && [ -s modules.dep ]; then
     find kernel -name '*.ko*' | grep -vxFf "$now" | xargs -r rm -f
     rm -f "$now"
 fi
+# The rootfs records the archive that it installed before the files are on the disk.  A guest
+# killed then would keep empty modules for good, so the record is away until they are written.
+record=/lib/modules/.kbl-boot.sha256
+written=/lib/modules/.kbuildlab-written
+if [ -s "$record" ] && ! cmp -s "$record" "$written"; then
+    mv "$record" "$written.next"
+    (sync && cp "$written.next" "$written" && mv "$written.next" "$record") &
+fi
 printf 'Loading modules for the devices present: '
-find /sys/devices -name modalias | while read -r f; do cat "$f"; done 2>/dev/null \
-    | sort -u | xargs -r modprobe -a -q 2>/dev/null
+find /sys/devices -name modalias -exec cat {} + 2>/dev/null | sort -u | xargs -r modprobe -a -q 2>/dev/null
 echo OK
 EOF
     chmod 755 "$stage/$hook"
