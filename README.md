@@ -136,8 +136,8 @@ completion covers commands, options, option values, registered trees,
 
 ## Documentation
 
-- [Trees and configuration](docs/trees-and-config.md): tree registry, `lab/`
-  records, and `tree.conf` reference and grammar.
+- [Trees and configuration](docs/trees-and-config.md): tree registry, moving to
+  another release series, `lab/` records, and `tree.conf` reference and grammar.
 - [Indexing](docs/indexing.md): preprocessed `ctags`/`cscope`/`gtags` view,
   `clangd` database and editor setup, and `kmx` integration.
 - [Running and debugging](docs/run-and-debug.md): `run`, `attach`, `drgn`,

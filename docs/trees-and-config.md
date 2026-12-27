@@ -89,6 +89,30 @@ unregisters loses its indexes but keeps its `lab/` record, so `init --restore
 ID` can restore the tree. Any command that reads or builds a missing source
 stops and suggests `sync` and `rm`.
 
+### Moving to another release series
+
+A tree whose `VERSION` is a branch, such as `linux-7.3.y`, moves to the newest
+patch level with every `update`. A tag stays where it is. Another release series
+gets a tree of its own, and the old tree stays usable until the new one works:
+
+```sh
+kbuildlab init ~/kernels/v7.3-arm64 --arch arm64 --version linux-7.3.y   # prints the new ID
+kbuildlab sync NEW
+kbuildlab config NEW --fragment ~/.config/kbuildlab/trees/OLD/config-fragment
+kbuildlab drivers scan NEW          # build, boot, and keep the drivers the guests bind
+kbuildlab update NEW                # indexes
+kbuildlab rm OLD --purge            # deletes the old source, data and indexes
+```
+
+- `config` stops and names every option of the old fragment that the new release
+  does not define or does not offer. Remove or rename those lines in a copy of
+  the file.
+- The kernel's own `scripts/diffconfig OLD/.config NEW/.config` lists the options
+  that differ between the two trees.
+- `kbuildlab get OLD KEY` and `kbuildlab set NEW KEY=VALUE` carry over settings
+  such as `PCIE_DEVICES`. `kbuildlab dt apply NEW FILE` attaches the old tree's
+  own device tree, and `dt rebase NEW FILE` writes it for a machine that differs.
+
 ## The lab/ record
 
 Every `config` and `update` saves a local tree snapshot under `lab/trees/ID/`:
