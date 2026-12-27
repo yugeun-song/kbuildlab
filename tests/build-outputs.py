@@ -65,7 +65,9 @@ with tempfile.TemporaryDirectory() as k:
     record(k, "old/sub.so", "ld -o old/sub.so old/sub.o")
     record(k, "old/image.c", "gen old/sub.so > old/image.c")
     record(k, "old/image.o", "gcc -c -o old/image.o old/image.c")
-    want = ["a/off.o", "m/gone.ko", "m/gone.mod.o", "m/gone.o", "old/image.o", "old/sub.o"]
+    record(k, "left/drv.o", "gcc -c -o left/drv.o left/drv.c")
+    record(k, "left/modules.order", "{ echo left/drv.o; :; } > left/modules.order")
+    want = ["a/off.o", "left/drv.o", "m/gone.ko", "m/gone.mod.o", "m/gone.o", "old/image.o", "old/sub.o"]
     check("stale outputs, also under a stale product", bo.stale_outputs(k), want)
 
     for t in want:
@@ -76,6 +78,16 @@ with tempfile.TemporaryDirectory() as k:
         [False, False, True, True],
     )
     check("nothing else is stale", bo.stale_outputs(k), [])
+
+    off = [f"drivers/off{n}.o" for n in range(20)]
+    for t in off:
+        record(k, t, f"gcc -c -o {t} {t[:-2]}.c")
+    check("most drivers being stale is a config change", bo.stale_outputs(k), sorted(off))
+    put(k, "modules.order", "m/mod.o\nm/unbuilt.o\n")
+    check("a listed module without a record, no judgement", bo.stale_outputs(k), [])
+    put(k, "modules.order", "m/mod.o\n")
+    for t in off:
+        bo.forget(k, t)
 
     os.unlink(os.path.join(k, "vmlinux.a"))
     check("no thin archive, no judgement", bo.stale_outputs(k), [])

@@ -18,6 +18,7 @@ RECORD = re.compile(r"(?:saved)?cmd_(\S+) := (.*)")
 WORD = re.compile(r"[\s'\";:=,()@|<>]+")
 REMOVABLE = (".o", ".ko", ".mod")
 BUILT_PIECES = (".o", ".a", ".ko", ".mod")
+DRIVERS = ("drivers/", "sound/")
 FAILED_TARGET = re.compile(r"\*\*\* \[[^\]]*?: ([^\]:]+)\] Error")
 NEEDED_BY = re.compile(r"needed by '([^']+)'")
 COMPILER_ERROR = re.compile(r"^([^\s:]+):\d+(?::\d+)?: (?:fatal )?error:")
@@ -80,16 +81,24 @@ def read_text(path: str) -> str:
 def reached(ksrc: str, recs: dict[str, str]) -> set[str] | None:
     """What the products of the build reach: the thin vmlinux.a, modules.order and
     the inputs of every record, from the outputs no other record names.  An output
-    only a stale record names is stale with it, so it is no starting point.  None
-    when the tree has no thin vmlinux.a, which is what makes the answer complete."""
+    only a stale record names is stale with it, so it is no starting point.  Nor is
+    a directory's own modules.order: kbuild leaves it behind, with the modules it
+    names, once the config keeps kbuild out of that directory.  None when the tree
+    has no thin vmlinux.a or no record of a module it lists: the answer would not
+    be complete."""
     if thin_members(ksrc, "vmlinux.a") is None:
         return None
     named = {t: set(words(c)) - {t} for t, c in recs.items()}
     mentioned = set().union(*named.values()) if named else set()
-    todo = ["vmlinux.a"] + [t for t in recs if not t.endswith(BUILT_PIECES) and t not in mentioned]
+    starts = [t for t in recs if not t.endswith((*BUILT_PIECES, "/modules.order")) and t not in mentioned]
+    todo = ["vmlinux.a", *starts]
     for line in read_text(os.path.join(ksrc, "modules.order")).split("\n"):
-        if line:
-            todo.append(os.path.normpath(line[:-2] + ".ko" if line.endswith(".o") else line))
+        if not line:
+            continue
+        module = os.path.normpath(line[:-2] + ".ko" if line.endswith(".o") else line)
+        if module not in recs:
+            return None
+        todo.append(module)
     seen: set[str] = set()
     scripts: set[str] = set()
     while todo:
@@ -121,15 +130,19 @@ def forget(ksrc: str, target: str) -> None:
 
 
 def stale_outputs(ksrc: str) -> list[str]:
-    """Most of a build being stale says the reading is wrong, not the build."""
+    """Most of a build being stale says the reading is wrong, not the build.  The
+    drivers do not count here: turning off the ones no guest uses leaves most of
+    their outputs stale."""
     recs = records(ksrc)
     live = reached(ksrc, recs)
     if live is None:
         return []
-    gone = sorted(t for t in recs if t.endswith(REMOVABLE) and t not in live)
-    total = sum(t.endswith(REMOVABLE) for t in recs)
-    if len(gone) * 2 > total:
-        print(f"build_outputs: {len(gone)} of {total} outputs read as stale; removing none", file=sys.stderr)
+    outputs = [t for t in recs if t.endswith(REMOVABLE)]
+    gone = sorted(t for t in outputs if t not in live)
+    rest = [t for t in outputs if not t.startswith(DRIVERS)]
+    stale = sum(t not in live for t in rest)
+    if stale * 2 > len(rest):
+        print(f"build_outputs: {stale} of {len(rest)} outputs read as stale; removing none", file=sys.stderr)
         return []
     return gone
 
