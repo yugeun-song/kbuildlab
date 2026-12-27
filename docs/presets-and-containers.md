@@ -131,11 +131,15 @@ is available on demand without running checks on every boot.
   `HAVE_FUNCTION_TRACER` is selected only when `!XIP_KERNEL && !PREEMPTION`,
   on kernels such as 6.12. Profiles for 6.18 and newer allow the kernel's
   preemptible model.
-- **arm64 and riscv64 lack `DYNAMIC_FTRACE_WITH_REGS`**, making `FPROBE`,
-  `KPROBES_ON_FTRACE`, and BPF `kprobe_multi` unavailable on both.
+- **arm64 and riscv64 lack `DYNAMIC_FTRACE_WITH_REGS`**, making
+  `KPROBES_ON_FTRACE` unavailable on both. `FPROBE` and BPF `kprobe_multi`
+  needed it too until Linux 6.14; the profiles for 6.18 and newer turn `FPROBE`
+  on for both.
+- **riscv64 has histogram triggers (`HIST_TRIGGERS`) only since 6.18.** The
+  profiles turn them on from there.
 - **arm64 loses BPF trampolines under CFI.**
   `DYNAMIC_FTRACE_WITH_DIRECT_CALLS` depends on `DYNAMIC_FTRACE_WITH_CALL_OPS`,
-  which depends on `!CFI_CLANG`.
+  which depends on `!CFI_CLANG` (`!CFI` since 6.18).
 
 Each architecture fragment documents these constraints inline.
 

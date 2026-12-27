@@ -1362,6 +1362,8 @@
         "BT_HCIVHCI": "m",
         "CFG80211": "m",
         "CHECK_WX": null,
+        "FPROBE": "y",
+        "FPROBE_EVENTS": "y",
         "INFINIBAND": "m",
         "INFINIBAND_USER_ACCESS": "m",
         "MAC80211": "m",
@@ -1380,6 +1382,9 @@
       "arch": "riscv64-mainline.config",
       "adjust": {
         "CHECK_WX": null,
+        "FPROBE": "y",
+        "FPROBE_EVENTS": "y",
+        "HIST_TRIGGERS": "y",
         "MTD_NAND": null,
         "NET_ACT_BPF": null,
         "NET_SCH_INGRESS": null
@@ -1403,6 +1408,8 @@
         "BT_HCIVHCI": "m",
         "CFG80211": "m",
         "CHECK_WX": null,
+        "FPROBE": "y",
+        "FPROBE_EVENTS": "y",
         "MAC80211": "m",
         "MAC80211_HWSIM": "m",
         "MTD_NAND": null,
@@ -1416,6 +1423,9 @@
       "arch": "riscv64-mainline.config",
       "adjust": {
         "CHECK_WX": null,
+        "FPROBE": "y",
+        "FPROBE_EVENTS": "y",
+        "HIST_TRIGGERS": "y",
         "MTD_NAND": null,
         "NET_ACT_BPF": null,
         "NET_SCH_INGRESS": null
@@ -1439,6 +1449,8 @@
         "BT_HCIVHCI": "m",
         "CFG80211": "m",
         "DEBUG_WX": null,
+        "FPROBE": "y",
+        "FPROBE_EVENTS": "y",
         "MAC80211": "m",
         "MAC80211_HWSIM": "m",
         "MTD_NAND": null,
@@ -1453,6 +1465,9 @@
       "arch": "riscv64-mainline.config",
       "adjust": {
         "DEBUG_WX": null,
+        "FPROBE": "y",
+        "FPROBE_EVENTS": "y",
+        "HIST_TRIGGERS": "y",
         "MTD_NAND": null,
         "NET_ACT_BPF": null,
         "NET_SCH_INGRESS": null
