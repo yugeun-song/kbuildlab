@@ -19,6 +19,9 @@ fdt.py rebase OLD OWN NEW OUT  OWN was written on the machine's tree OLD; write 
                                machine's tree NEW with what is OWN's own carried over; status 1
                                and the reasons when OWN states hardware NEW does not have
 fdt.py prop FILE PATH NAME     one property's value; status 1 when it is not there
+fdt.py without FILE OUT PATH:NAME...
+                               write as OUT the tree FILE without these properties; one that is
+                               not there is passed over
 fdt.py image-size IMAGE        the memory a Linux Image header says the kernel occupies
 """
 
@@ -628,6 +631,18 @@ def restate(tree):
     return made, lines
 
 
+def leave_out(tree, places):
+    made = Tree(_copy(tree.root), list(tree.reserve), dict(tree.header))
+    for place in places:
+        path, _, name = place.rpartition(":")
+        if not path.startswith("/") or not name:
+            raise FdtError("%r is not PATH:NAME" % place)
+        node = made.node(path)
+        if node is not None:
+            node.props.pop(name, None)
+    return made
+
+
 def agrees(base, own, loads=(), iommus=False):
     out, added = [], []
 
@@ -788,6 +803,15 @@ def write(tree):
         len(body),
     )
     return head + reserve + bytes(body) + bytes(strings)
+
+
+def save(tree, path):
+    blob = write(tree)
+    if diff(tree, parse(blob)):
+        raise FdtError("what was written does not read back as the tree made")
+    with open(path + ".part", "wb") as f:
+        f.write(blob)
+    os.replace(path + ".part", path)
 
 
 def _copy(node, parent=None):
@@ -1006,12 +1030,7 @@ def main(argv):
             if lines:
                 print("\n".join(lines))
                 return 1
-            blob = write(made)
-            if diff(made, parse(blob)):
-                raise FdtError("what was written does not read back as the tree made")
-            with open(args[3] + ".part", "wb") as f:
-                f.write(blob)
-            os.replace(args[3] + ".part", args[3])
+            save(made, args[3])
             return 0
         if cmd == "unstated" and len(args) == 1:
             lines = unstated(load(args[0]))
@@ -1023,12 +1042,10 @@ def main(argv):
             if lines:
                 print("\n".join(lines))
                 return 1
-            blob = write(made)
-            if diff(made, parse(blob)):
-                raise FdtError("what was written does not read back as the tree made")
-            with open(args[1] + ".part", "wb") as f:
-                f.write(blob)
-            os.replace(args[1] + ".part", args[1])
+            save(made, args[1])
+            return 0
+        if cmd == "without" and len(args) >= 3:
+            save(leave_out(load(args[0]), args[2:]), args[1])
             return 0
         if cmd == "prop" and len(args) == 3:
             node = load(args[0]).node(args[1])

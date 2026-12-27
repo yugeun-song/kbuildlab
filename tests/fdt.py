@@ -8,6 +8,8 @@
 Blobs are compiled here with dtc; fdtget reads them back as the reference.
 """
 
+import contextlib
+import io
 import os
 import random
 import shutil
@@ -401,6 +403,25 @@ def restating(tmp):
     )
 
 
+def leaving_out(tmp):
+    whole, out = os.path.join(tmp, "whole.dtb"), os.path.join(tmp, "without.dtb")
+    dtc(RICH, whole)
+    absent = ["/soc/uart@9000000:interrupts", "/soc/gone@0:reg"]
+    status = fdt.main(["without", whole, out, "/soc/uart@9000000:reg", "/:model"] + absent)
+    lines = fdt.diff(fdt.load(whole), fdt.load(out))
+    check(status == 0, "without passes over what the tree does not state")
+    check(
+        len(lines) == 2
+        and any("/soc/uart@9000000" in line for line in lines)
+        and any("model" in line for line in lines),
+        "without leaves out the named properties and nothing else: %s" % lines,
+    )
+    for place in ("reg", "/soc", "soc:reg", "/soc:"):
+        with contextlib.redirect_stderr(io.StringIO()):
+            status = fdt.main(["without", whole, out, place])
+        check(status == 2, "%r names no property" % place)
+
+
 THIRD = (
     'cpu@2 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <2>; enable-method = "psci"; status = "fail"; };'
 )
@@ -693,6 +714,7 @@ def unit(tmp):
 
     moving(tmp, t, variant)
     restating(tmp)
+    leaving_out(tmp)
     stated(tmp, t, variant)
 
     check(fdt.is_overlay(fdt.parse(overlay)) and not fdt.is_overlay(t), "an overlay is told from a tree")

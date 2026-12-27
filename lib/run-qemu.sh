@@ -713,6 +713,16 @@ USAGE
     fi
 
     _dt() { python3 "${KBL_REPO}/lib/fdt.py" "$@"; }
+
+    # The board's device tree as this run hands it on.
+    _bdthand="$_bdtb"
+    _bwithout=()
+    [[ -z "$_bdtb" ]] || read -r -a _bwithout <<<"$(_bget DTB_WITHOUT)"
+    if [[ ${#_bwithout[@]} -gt 0 ]]; then
+        _bdthand="$_work/board.dtb"
+        _dt without "$_bdtb" "$_bdthand" "${_bwithout[@]}" \
+            || die "cannot leave DTB_WITHOUT in $_bconf out of $_bdtb: ${_bwithout[*]}"
+    fi
     _overlaps() { (($1 < $3 + $4 && $3 < $1 + $2)); } # _overlaps START SIZE START SIZE
     # shellcheck source=/dev/null
     source "${KBL_REPO}/lib/dt.sh"
@@ -1096,7 +1106,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
             CMD+=(-kernel "$image")
             [[ -n "$PROBE" ]] || CMD+=(-append "$append")
             [[ -n "$INITRD" ]] && CMD+=(-initrd "$INITRD")
-            _usedtb="${_dtb:-$_bdtb}"
+            _usedtb="${_dtb:-$_bdthand}"
             [[ -n "$_usedtb" ]] && CMD+=(-dtb "$_usedtb")
             if [[ "$ROOT" == disk ]]; then
                 _bdisk="$_sdboot"
@@ -1810,6 +1820,7 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
 
     say "guest        $(kbl_tree_label "$tree") ($arch) on :$PORT"
     [[ -n "$board" ]] && say "board        $board (-M $machine${_bdtb:+, -dtb $_bdtb})"
+    [[ ${#_bwithout[@]} -eq 0 || -n "$_dtb" ]] || say "device tree  without ${_bwithout[*]} (DTB_WITHOUT in $_bconf)"
     for _d in "${_bdrop[@]+"${_bdrop[@]}"}"; do say "$_d"; done
     if [[ "$BOOT" == direct ]]; then
         say "boot         direct (-kernel; head.S _text immediately)"

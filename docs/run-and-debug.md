@@ -392,10 +392,11 @@ a signal death.
 
 `run --board NAME` boots the tree on a real SoC machine model instead of the
 tree's default machine so you can study I2C, SPI, GPIO, and UART on real
-controller models. Each board is a `boards/NAME.conf` file in `tree.conf`
-syntax whose values override the tree's settings for that run. Its `DTB` may
-name several device trees of the kernel source, and the first one the tree has
-built is used. `--board` with no name lists the boards available for the tree's
+controller models. Each board is a `boards/NAME.conf` file in `tree.conf` syntax
+whose values override the tree's settings for that run. Its `DTB` may name
+several device trees of the kernel source, and the first one the tree has built
+is used. `run` hands it on without the properties that `DTB_WITHOUT` names
+(`PATH:NAME`). `--board` with no name lists the boards available for the tree's
 architecture.
 
 `run` refuses a board for another architecture and refuses a tree whose
@@ -427,8 +428,10 @@ aborts when pwndbg is loaded and gdb switches to an inferior that has no thread
 yet; gdbtools stays loaded.
 
 On `imx8mp-evk`, the device tree's `pca6416` GPIO expander (I2C3, `0x20`) is
-backed by a QEMU `pca9535` and appears in `gpiodetect`. Three additional
-devices on I2C3 (Linux `i2c-2`) wait for userspace binding:
+backed by a QEMU `pca9535` and appears in `gpiodetect`. It has no interrupt,
+because QEMU leaves that line open: the kernel would read an endless interrupt
+from it, and serve it for 37 seconds of the boot. Three additional devices on
+I2C3 (Linux `i2c-2`) wait for userspace binding:
 
 ```sh
 echo tmp105 0x48 > /sys/bus/i2c/devices/i2c-2/new_device   # temperature sensor
