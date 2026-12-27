@@ -64,10 +64,12 @@ kbuildlab then passes the exact word the kernel's architecture code expects
 (`nokaslr` to disable randomization on a kernel that randomizes by default;
 `kaslr` to enable randomization on an x86 kernel around v4.6 that does not).
 Requesting KASLR on a kernel built without `CONFIG_RANDOMIZE_BASE` is refused.
-An arm64 or riscv64 kernel reads its seed from the device tree (riscv64 asks the
-CPU first when it has Zkr). QEMU makes a new seed for every run. The tree's own
-device tree keeps one seed, so the kernel lands at the same base in every run,
-and `--no-dtb` gives new bases again.
+An arm64 or riscv64 kernel reads its seed from the device tree. For arm64, QEMU
+writes a new seed for every run. An arm64 tree's own device tree keeps one seed,
+so the kernel lands at the same base in every run, and `--no-dtb` gives new bases
+again. For riscv64, QEMU writes none and U-Boot adds a new one at every boot.
+Under `--boot direct` a riscv64 kernel therefore stays at its link address, unless
+the CPU has Zkr, which the kernel asks first.
 Both the run state and the `kaslr` line printed by `run` report the active
 setting and its source. On x86, a panic message saying `Kernel Offset:
 disabled` is inconclusive because x86 prints that offset only when
