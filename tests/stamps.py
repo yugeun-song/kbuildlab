@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Which stages an edit of kbuildlab itself repeats.
 
-A stage's stamp names the files of lib/ and presets/ that the stage reads.  The debuggers'
-files are in no stamp, the indexes' files only in theirs, and a new file is in every stamp.
+A stage's stamp names the files of boards/, lib/ and presets/ that the stage reads.  The
+debuggers' files are in no stamp, the boards' and the guest launcher's only in that of the
+boot check, the indexes' only in theirs, and a new file is in every stamp.
 Run it as python3 -B tests/stamps.py."""
 
 import os
@@ -19,23 +20,31 @@ kbl_tree_get() { echo t; }
 kbl_container() { echo true; }
 _tree_image() { echo image; }
 _ext_dirs() { _KBL_EXT=(); }
-_build_inputs t | sed 's/^/build /'
+_stamp() { echo "$KBL_REPO/$2.stamp"; }
+_build_inputs t >"$KBL_REPO/build.stamp"
+sed 's/^/build /' "$KBL_REPO/build.stamp"
+_boot_inputs t | sed 's/^/boot /'
 for part in tags clangd kmx; do _part_inputs t "$part" | sed "s/^/$part /"; done
 """
-STAGES = ("build", "tags", "clangd", "kmx")
+STAGES = ("build", "boot", "tags", "clangd", "kmx")
 EDITS = {
     "lib/run-gdb.sh": (),
     "lib/gdb-firmware.py": (),
     "lib/gdb-of-a-later-day.py": (),
+    "lib/drgn-of-a-later-day.py": (),
     "lib/cli.py": (),
     "presets/editor/vscode-settings.json": (),
+    "boards/imx8mp-evk.conf": ("boot",),
+    "lib/run-qemu.sh": ("boot",),
+    "lib/qmp.py": ("boot",),
+    "presets/firmware/riscv64.conf": ("boot",),
     "lib/index/clangd.py": ("tags", "clangd"),
     "presets/clangd/workspace.yaml": ("tags", "clangd"),
     "lib/tags.sh": ("tags", "clangd", "kmx"),
     "lib/index/build_outputs.py": STAGES,
     "lib/index/kbuildinfo.py": STAGES,
     "lib/build.sh": STAGES,
-    "lib/run-qemu.sh": STAGES,
+    "lib/drivers.sh": STAGES,
     "lib/of-a-later-day.sh": STAGES,
     "presets/common.config": STAGES,
 }
@@ -52,7 +61,7 @@ def inputs(copy):
 
 with tempfile.TemporaryDirectory() as d:
     copy = os.path.join(d, "kbuildlab")
-    for name in ("lib", "presets"):
+    for name in ("boards", "lib", "presets"):
         shutil.copytree(os.path.join(repo, name), os.path.join(copy, name))
     before = inputs(copy)
     for path, wanted in EDITS.items():

@@ -187,14 +187,14 @@ _drv_verified() { # _drv_verified TREE: did every scanned machine boot this very
     local b
     [[ "$(kbl_tree_get "$1" DRIVERS)" == all ]] && return 0
     b="$(_stamp "$1" build)"
-    [[ -s "$b" ]] && cmp -s "$b" "$(_stamp "$1" boot)"
+    [[ -s "$b" ]] && cmp -s <(_boot_inputs "$1") "$(_stamp "$1" boot)"
 }
 
 # What the kernel printed on the way is held against the scan's boot of the same
 # machine (drivers.py dmesg): what that boot did not print is warned of, and
 # written to _KBL_NOTES for update's summary.
 _drv_check() { # _drv_check TREE: boot each scanned machine; is everything still bound?
-    local tree="$1" rec out kind name rest line src rc=0
+    local tree="$1" rec out kind name rest line src inputs="" rc=0
     local -a opts=()
     src="$(kbl_tree_src "$tree")" || exit 1
     rec="$(_drv_record "$tree")"
@@ -203,6 +203,7 @@ _drv_check() { # _drv_check TREE: boot each scanned machine; is everything still
         return 0
     }
     _drv_idle "$tree"
+    [[ ! -s "$(_stamp "$tree" build)" ]] || inputs="$(_boot_inputs "$tree")"
     out="$(_drv_work "$tree")/check"
     rm -rf "$out"
     mkdir -p "$out" || die "cannot write $out"
@@ -226,7 +227,7 @@ _drv_check() { # _drv_check TREE: boot each scanned machine; is everything still
             cat "$out/$name.kernel" >>"${_KBL_NOTES:-/dev/null}"
         fi
     done <"$rec"
-    [[ $rc -eq 0 && -s "$(_stamp "$tree" build)" ]] && cp -f "$(_stamp "$tree" build)" "$(_stamp "$tree" boot)"
+    [[ $rc -eq 0 && -n "$inputs" ]] && printf '%s\n' "$inputs" >"$(_stamp "$tree" boot)"
     return $rc
 }
 

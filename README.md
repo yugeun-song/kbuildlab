@@ -80,11 +80,12 @@ fails and `update` exits 1).
 When a tree is already built and indexed at its newest commit and nothing has
 changed (sources, `.config`, `tree.conf`, container image, `EXT_MODULES`,
 kbuildlab, `clangd`, or `kmx`), `update` skips that tree and marks it `=`. The
-data directory stores separate fingerprints for the build and for each index
-(`tags`, `clangd`, `kmx`), so upgrading `clangd` or `kmx` rebuilds only its own
-index. An edit to kbuildlab itself repeats only the stages that read the edited
-file; the debugger scripts belong to none. `clangd` indexes warm last, one tree
-after another on all cores.
+data directory stores separate fingerprints for the build, the boot check and
+each index (`tags`, `clangd`, `kmx`), so upgrading `clangd` or `kmx` rebuilds
+only its own index. An edit to kbuildlab itself repeats only the stages that
+read the edited file: one to the guest launcher or to a board repeats the boot
+check, and one to a debugger script nothing. `clangd` indexes warm last, one
+tree after another on all cores.
 
 Firmware for the selected trees updates first (once per firmware) and is
 skipped when its source and settings still match the built image. Finally, any
