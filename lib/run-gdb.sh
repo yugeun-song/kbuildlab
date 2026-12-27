@@ -217,6 +217,9 @@ if [[ -r "${_r_sf:-}" ]]; then
     fi
 fi
 
+# Only gdbtools moves the symbols to where a kernel with KASLR runs.
+_unmoved="symbols      at their link addresses, where this kernel does not run: it was booted with KASLR"
+
 # A kernel built with clang attaches with LLDB, pwndbg's LLDB mode when it is
 # installed, until lldbtools brings gdbtools to LLDB.  The .config says which
 # compiler built this vmlinux, whatever tree.conf says now.  Everything after
@@ -234,6 +237,10 @@ if grep -qx 'CONFIG_CC_IS_CLANG=y' "$src/.config" 2>/dev/null; then
         [[ -n "$_b" && -r "$KBL_REPO/boards/$_b.conf" && -n "$(kbl_conf_get "$KBL_REPO/boards/$_b.conf" GDB_INFERIOR)" ]] \
             && die "attach: on $_b the kernel runs on a second CPU cluster, which only gdb's extended-remote session
        reaches; $_label is built with clang and attaches with LLDB"
+    fi
+    if grep -qx 'KBL_KASLR=1' "${_r_sf:-/dev/null}" 2>/dev/null; then
+        [[ -z "$STOP_AT" ]] || die "attach --stop $STOP: this kernel was booted with KASLR and does not run at its symbols"
+        say "$_unmoved"
     fi
     # The address the stub was bound to, by the same rule as gdb's below.
     _host=""
@@ -683,5 +690,9 @@ fi
 
 say "attaching    $gdb -> :$PORT"
 [[ -n "$tool" ]] && say "gdbtools     $tool" || say "gdbtools     not installed (plain gdb; pre-MMU symbols will not resolve)"
+if [[ -z "$tool" && "$_kaslr" == 1 ]]; then
+    [[ -z "$STOP_AT" ]] || die "attach --stop $STOP: this kernel was booted with KASLR, and only gdbtools moves the symbols there"
+    say "$_unmoved"
+fi
 [[ $_bootbreak -eq 1 ]] && say "bootbreak    on -> stops at head.S _text (pass --no-bootbreak to attach raw)"
 exec "$gdb" "${ARGS[@]}"

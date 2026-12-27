@@ -215,6 +215,10 @@ Place such a breakpoint at a less frequently executed location if possible.
   address where U-Boot runs. It starts at its link address and moves itself
   early in its run. The symbols go when the kernel starts, and come back after
   a reset.
+- **KASLR**: gdbtools moves the kernel's symbols to the base that the kernel
+  chose. In LLDB, and in GDB without gdbtools, they stay at their link
+  addresses, where this kernel does not run. `attach` says so, and refuses
+  `--stop start_kernel`.
 
 Under `run --kvm`, QEMU writes a software breakpoint into the guest's memory, so
 GDB cannot set one in the kernel before the kernel has mapped itself. Until then
