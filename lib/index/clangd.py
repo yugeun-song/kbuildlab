@@ -50,7 +50,9 @@ or replaced does not need this file edited:
      build asm/atomic.h got there first.  Each header gets its own database
      entry reproducing the includes that precede it in a source that uses it,
      which is what makes hover and go-to-definition work inside a header.  On
-     a 87-header sample this took the diagnostics from 2296 to 4.
+     a 87-header sample this took the diagnostics from 2296 to 4.  A source that
+     another source includes needs more than includes, so its entry shows clangd
+     the text that its parents hold above the #include line (after_parents).
 
   5. Source this tree never compiles.  A tree configured for arm64 does not
      build arch/powerpc, and no command line makes powerpc source parse through
@@ -130,7 +132,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -623,9 +625,65 @@ def kbuild_deps(cmd_file: str, symbols: bool = False) -> tuple[str, ...] | None:
     return (parsed[0] + parsed[1] if symbols else parsed[0]) or None
 
 
+def include_sites(
+    source: str, target: str, includes: Callable[[str], Iterable[tuple[int, str]]]
+) -> list[tuple[str, int]]:
+    """The #include lines that lead from source to target, as (file, line), outermost
+    first.  includes(file) gives the line and the file of each #include in a file."""
+    came_from: dict[str, tuple[str, int]] = {}
+    todo = [source]
+    for rel in todo:
+        for line, found in includes(rel):
+            if found == source or found in came_from:
+                continue
+            came_from[found] = (rel, line)
+            todo.append(found)
+        if target in came_from:
+            break
+    sites: list[tuple[str, int]] = []
+    while target in came_from:
+        sites.append(came_from[target])
+        target = came_from[target][0]
+    return sites[::-1]
+
+
+def text_before(text: str, line: int) -> str:
+    """What stands before a line, with the #if groups still open there closed."""
+    head = "\n".join(text.split("\n")[: line - 1])
+    last = head.count("\n") + 1
+    still_open = sum(g.body_last == last for g in inactive_regions.scan(head)[0])
+    return head + "\n" + "#endif\n" * still_open
+
+
+PARENTS_DIR = "parents"
+
+
+def after_parents(ksrc: str, store: str, source: str, sites: list[tuple[str, int]]) -> list[str]:
+    """Arguments that let an included source see all that its parents say before it.
+
+    mm/percpu-vm.c calls what mm/percpu.c defines above its #include line, so the
+    includes before that line are not enough.  Each parent is forced in as a copy that
+    ends there.  An overlay shows the copy under the parent's own path, so what
+    clangd finds in it is a place in the tree."""
+    stem = os.path.join(store, urllib.parse.quote(source, safe=""))
+    copies: dict[str, str] = {}
+    for n, (parent, line) in enumerate(sites):
+        path = os.path.join(ksrc, parent)
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        copies[path] = f"{stem}.{n}"
+        write_text(copies[path], text_before(text, line))
+    write_text(f"{stem}.overlay", inactive_regions.overlay(copies))
+    # A parent can declare a static function that it defines after the #include.
+    out = ["-Wno-undefined-internal", "-ivfsoverlay", f"{stem}.overlay"]
+    for parent, _ in sites:
+        out += ["-include", parent]
+    return out
+
+
 def header_entries(
     tree: str, entries: list[dict], verbose: bool, floor: str, truth: "Compilers | None" = None
-) -> tuple[list[dict], dict[str, str]]:
+) -> tuple[list[dict], dict[str, str], list[str]]:
     """Give each header a command that reflects how the tree actually includes it.
 
     A kernel header is not self-contained.  scsi/fc_encode.h names fc_frame and
@@ -645,6 +703,9 @@ def header_entries(
     With truth, a file the build compiled takes its context only from a source
     whose unit compiled it the way that shows the most of it, and one no
     #include line leads to still gets such a source.
+
+    With truth, a source that another source includes sees its parents' text
+    instead (after_parents); the third value returned names these sources.
     """
     ksrc = kernel_root(tree)
     by_source: dict[str, dict] = {os.path.relpath(e["file"], ksrc): e for e in entries}
@@ -856,7 +917,30 @@ def header_entries(
         macro_only[rel] = verdict
         return verdict
 
+    # What a unit of the build compiled of a file: the #include lines in no #if
+    # group, or in one that the unit compiled.
+    layouts: dict[str, inactive_regions.Layout | None] = {}
+    compiled_by: dict[str, dict[str, set[int]]] = {}
+
+    def compiled_includes(source: str, rel: str) -> Iterable[tuple[int, str]]:
+        assert truth is not None
+        lay = inactive_regions.layout_of(os.path.join(ksrc, rel), layouts)
+        if lay is None:
+            return
+        if source not in compiled_by:
+            compiled_by[source] = truth.readings.live(truth.unit_of[source])
+        live = compiled_by[source].get(rel, set())
+        with open(os.path.join(ksrc, rel), encoding="utf-8", errors="replace") as f:
+            lines = [no for no, line in enumerate(f, 1) if _INCLUDE_KIND_RE.match(line)]
+        for no, spelling in zip(lines, includes_of(rel) or (), strict=True):
+            target = resolve(spelling)
+            if target and (lay.owner[no] < 0 or lay.owner[no] in live):
+                yield no, target
+
+    store = os.path.join(cache_dir(tree), PARENTS_DIR)
+    os.makedirs(store, exist_ok=True)
     made = []
+    placed: list[str] = []
     dropped_self = 0
     for header, (source, prefix) in context.items():
         base = by_source.get(source)
@@ -900,20 +984,31 @@ def header_entries(
                 continue
             out.append(a)
             i += 1
+        sites = []
+        if truth and header.endswith(".c") and really_reads(source, header):
+            sites = include_sites(source, header, functools.partial(compiled_includes, source))
         # A header nothing includes before anything else still needs a floor of
         # context: what most of the build's sources include first.
-        chain = [] if pure_macro(header) else (prefix or [floor])
+        chain = [] if sites or pure_macro(header) else (prefix or [floor])
         for spelling in chain:
             if spelling != header and resolve(spelling):
                 out += ["-include", spelling]
+        if sites:
+            out += after_parents(ksrc, store, header, sites)
+            placed.append(header)
         out += ["-x", "c-header" if is_header(header) else "c", header]
         made.append({"directory": ksrc, "file": os.path.join(ksrc, header), "command": shlex.join(out)})
+    kept = tuple(urllib.parse.quote(source, safe="") + "." for source in placed)
+    for name in os.listdir(store):
+        if not name.startswith(kept):
+            os.unlink(os.path.join(store, name))
     if verbose:
         print(
             f"    {len(made)} headers given the include context their users supply"
-            f" ({dropped_self} self-including entries pruned)"
+            f" ({dropped_self} self-including entries pruned); {len(placed)} included source(s) see their parents' text"
         )
-    return made, {h: source for h, (source, _) in context.items() if source in by_source and h not in by_source}
+    chosen = {h: source for h, (source, _) in context.items() if source in by_source and h not in by_source}
+    return made, chosen, placed
 
 
 # ---------------------------------------------------------------------------
@@ -1523,6 +1618,7 @@ def tree_fragments(
     jobs: int,
     header_diagnostics: bool = False,
     quiet: Sequence[str] = (),
+    placed: Sequence[str] = (),
 ) -> list[str]:
     """The tree's blocks of clangd policy.  What each file is compiled with --
     its target, the flags clang takes -- is already in its database entry;
@@ -1613,6 +1709,23 @@ def tree_fragments(
                     "    - -ferror-limit=0",
                     "Diagnostics:",
                     "  Suppress: '*'",
+                ]
+            )
+            + "\n"
+        )
+
+    # The index already holds these sources from their parents' units.  Indexed on its
+    # own, one would replace the parent's part of the index with that of the shortened copy.
+    if placed:
+        frags.append(
+            "\n".join(
+                [
+                    f"# {tree}: sources that another source includes are indexed with it",
+                    "If:",
+                    "  PathMatch:",
+                    indent(path_patterns(prefix, [], placed), "    ").rstrip("\n"),
+                    "Index:",
+                    "  Background: Skip",
                 ]
             )
             + "\n"
@@ -2402,15 +2515,17 @@ def cmd_gen(args) -> int:
         own = [e for e in src if not e.get("reference")]
         floor = header_floor(tree, own)
         print(f"    header floor: {floor}, what most sources include first")
+        placed: list[str] = []
         if not args.no_header_context:
-            extra, chosen = header_entries(tree, own, verbose=True, floor=floor, truth=truth)
+            extra, chosen, placed = header_entries(tree, own, verbose=True, floor=floor, truth=truth)
             if not args.no_macro_state:
+                exact = {os.path.join(ksrc, rel) for rel in placed}
                 by_rel = {os.path.relpath(e["file"], ksrc): e for e in own}
                 done = inactive_regions.settle(
                     view,
                     cache_dir(tree),
                     by_rel,
-                    extra,
+                    [e for e in extra if e["file"] not in exact],
                     chosen,
                     floor,
                     entry_args,
@@ -2442,6 +2557,7 @@ def cmd_gen(args) -> int:
             jobs,
             header_diagnostics=args.header_diagnostics,
             quiet=identity_quiet(bool(identities), meta),
+            placed=placed,
         )
         write_tree_block(tree, blocks)
         print(f"    {len(blocks)} config fragments -> {USER_CONFIG}")

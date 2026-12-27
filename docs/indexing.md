@@ -86,7 +86,13 @@ config closes each gap by measuring the tree rather than using hardcoded lists:
 - Headers opened standalone receive the includes that precede them in a real
   source file (so `asm/atomic_lse.h` sees `atomic_t`). Their inactive `#if`
   regions come from the build rather than from clang's own `__clang__`,
-  `__GNUC__`, and `__has_*` answers.
+  `__GNUC__`, and `__has_*` answers. The background index takes a header from
+  the sources that include it, so it indexes on their own only the headers that
+  no source of the build reads.
+- A source that another source includes (such as `mm/percpu-vm.c`, included by
+  `mm/percpu.c`) also sees what the including file defines above that `#include`
+  line. The background index skips such a source, because the index of the
+  including file already covers it.
 - Source files that the tree never compiles (such as `arch/powerpc` in an arm64
   tree) keep navigation while suppressing diagnostics. All "unused" warnings
   are disabled, and `-ferror-limit=0` prevents a fatal `too many errors` line

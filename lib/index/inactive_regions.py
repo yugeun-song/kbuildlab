@@ -277,18 +277,22 @@ class View:
         return out
 
 
+def overlay(mapping: dict[str, str]) -> str:
+    """An -ivfsoverlay file that shows one file's text under another file's path."""
+    return json.dumps(
+        {
+            "version": 0,
+            "case-sensitive": "true",
+            "use-external-names": "false",
+            "roots": [{"type": "file", "name": k, "external-contents": v} for k, v in mapping.items()],
+        }
+    )
+
+
 def _vfs(workdir: str, mapping: dict[str, str]) -> str:
     fd, path = tempfile.mkstemp(suffix=".yaml", dir=workdir)
     with os.fdopen(fd, "w") as f:
-        json.dump(
-            {
-                "version": 0,
-                "case-sensitive": "true",
-                "use-external-names": "false",
-                "roots": [{"type": "file", "name": k, "external-contents": v} for k, v in mapping.items()],
-            },
-            f,
-        )
+        f.write(overlay(mapping))
     return path
 
 
