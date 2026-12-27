@@ -244,17 +244,17 @@ with a timeout.
 handler table, combining guest memory with the tree's DWARF:
 
 ```
-kbuildlab drgn 3bef -- scripts/drgn/ops.py shmem_ops
-  alloc_inode          shmem_alloc_inode     mm/shmem.c:5113:1
-  drop_inode           inode_just_drop       fs/inode.c:1956:1
-  statfs               shmem_statfs          mm/shmem.c:3794:1
+kbuildlab drgn 2349 -- scripts/drgn/ops.py shmem_ops
+  alloc_inode          shmem_alloc_inode     mm/shmem.c:5182:1
+  drop_inode           inode_just_drop       fs/inode.c:1977:1
+  statfs               shmem_statfs          mm/shmem.c:3856:1
   sync_fs              NULL
 ```
 
 `--grep RE` searches for tables and `--limit N` caps the output. A `NULL` slot
 is printed explicitly because in the kernel `NULL` is a deliberate choice.
 
-**riscv64 is drgn's exception, not kbuildlab's.** As of drgn 0.2.0, drgn
+**riscv64 is drgn's exception, not kbuildlab's.** As of drgn 0.3.0, drgn
 identifies the guest and performs physical reads, but every kernel virtual
 address raises `FaultError: could not find memory segment` (under Sv39, Sv48,
 and Sv57 alike). `kbuildlab drgn` warns before handing over; x86_64 and arm64

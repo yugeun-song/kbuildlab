@@ -42,7 +42,7 @@ names the missing tool.
 
 ```sh
 kbuildlab init --workspace ~/kernels               # rootfs, firmware, and restores, recorded once
-kbuildlab init ~/kernels/v6.18-arm64 --arch arm64  # register a tree (--version defaults to v6.18; prints ID)
+kbuildlab init ~/kernels/v7.3-arm64 --arch arm64   # register a tree (--version defaults to linux-7.3.y; prints ID)
 kbuildlab image                                    # build the container image once
 
 kbuildlab sync   2349                              # fetch kernel source (2349 is an ID prefix)

@@ -152,8 +152,8 @@ python3 lib/index/clangd.py --tree DIR [--tree DIR]... warm [-j N] [--timeout S]
 `regions` verifies `clangd`'s inactive `#if` shading against the build.
 
 ```sh
-python3 lib/index/clangd.py --tree ~/.config/kbuildlab/trees/2349b212ea4a9896 check --all -j 3 --journal /tmp/scan --resume
-python3 lib/index/clangd.py --tree ~/.config/kbuildlab/trees/2349b212ea4a9896 regions --all -S 60
+python3 lib/index/clangd.py --tree ~/.config/kbuildlab/trees/ID check --all -j 3 --journal /tmp/scan --resume
+python3 lib/index/clangd.py --tree ~/.config/kbuildlab/trees/ID regions --all -S 60
 ```
 
 Both checks are incremental and keyed on the compile command, source code,

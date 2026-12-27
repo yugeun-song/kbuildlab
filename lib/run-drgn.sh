@@ -266,7 +266,7 @@ fi
 
 # drgn reads guest PHYSICAL memory on every architecture it knows; the kernel
 # virtual translation on top of it is per-architecture, and riscv64 has none in
-# drgn 0.2.0.  Measured: prog.read(0x80200000, 8, physical=True) returns the
+# drgn 0.3.0.  Measured: prog.read(0x80200000, 8, physical=True) returns the
 # Image header while any kernel VA raises FaultError "could not find memory
 # segment", identically under Sv39 and under Sv48/Sv57.  Only worth saying once
 # the guest has been identified; before that the message above is the reason.

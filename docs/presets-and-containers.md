@@ -209,7 +209,7 @@ name them.
 
 | Tree | Builds with | Note |
 | --- | --- | --- |
-| `mainline-*`, `v6.18-*` | gcc-16 | no workarounds needed |
+| `mainline-*`, `v7.3-*` | gcc-16 | no workarounds needed |
 | `v4.6-arm64` | gcc-16 + `HOSTCC_FLAGS=-fcommon` | gcc-9 unaided; host tools only |
 
 Only the C compiler is versioned: `CROSS_COMPILE` supplies `ld`, `as`, and
