@@ -829,7 +829,9 @@ _ext_make() {
 # initramfs; the kernel unpacks concatenated archives as one.  Stripped, since
 # the guest only loads them and gdb reads the build's own copies.  With them
 # goes an init script that loads what the devices present at boot ask for, as
-# udev would, so an emulated controller whose driver is a module binds.  Only
+# udev would, so an emulated controller whose driver is a module binds.  A root
+# disk still has the modules of an earlier build of this version, and they would
+# load into this one, so the script removes them first.  Only
 # lib/modules and that script are named, never a directory the rootfs already
 # has: the kernel replaces a path whose type differs, so a rootfs whose /lib
 # is a symlink would lose it.
@@ -849,7 +851,7 @@ _stage_modules() { # _stage_modules TREE
         rm -f "$out" "$rec"
         return 0
     fi
-    [[ -f "$out" && ! "$src/modules.order" -nt "$out" && "$(cat "$rec" 2>/dev/null)" == "$exts" &&
+    [[ -f "$out" && ! "$src/modules.order" -nt "$out" && ! "${BASH_SOURCE[0]}" -nt "$out" && "$(cat "$rec" 2>/dev/null)" == "$exts" &&
     -z "$(find "$src" ${_KBL_EXT[@]+"${_KBL_EXT[@]}"} -name '*.ko' -newer "$out" -print -quit)" ]] \
         && return 0
     stage="$(kbl_tree_data "$tree")/.modules-stage"
@@ -863,6 +865,12 @@ _stage_modules() { # _stage_modules TREE
     cat >"$stage/$hook" <<'EOF'
 #!/bin/sh
 [ "$1" = start ] || exit 0
+now=/run/kbuildlab-modules
+if cd "/lib/modules/$(uname -r)" 2>/dev/null && [ -s modules.dep ]; then
+    sed 's/:.*//' modules.dep >"$now"
+    find kernel -name '*.ko*' | grep -vxFf "$now" | xargs -r rm -f
+    rm -f "$now"
+fi
 printf 'Loading modules for the devices present: '
 find /sys/devices -name modalias | while read -r f; do cat "$f"; done 2>/dev/null \
     | sort -u | xargs -r modprobe -a -q 2>/dev/null

@@ -139,10 +139,11 @@ The rootfs carries no kernel modules. `kbuildlab build` stages stripped modules
 in the tree's data directory as `modules.cpio.gz`. `run` appends that archive
 to the initramfs in every boot mode; under `ROOT=disk`, `run` writes
 `/modules.cpio.gz` onto the system disk's boot partition beside the kernel, and
-the rootfs extracts it at boot. An init script inside the archive loads modules
-requested by attached devices, as udev would, so emulated controllers bind
-automatically. If the staged archive is older than the build's modules, `run`
-skips the archive and prints a notice.
+the rootfs extracts it at boot. An init script inside the archive removes the
+modules that an earlier build left on the disk, and loads those that attached
+devices request, as udev would, so emulated controllers bind automatically. If
+the staged archive is older than the build's modules, `run` skips the archive
+and prints a notice.
 
 `--boot uboot` and `--boot uefi` require a pre-built disk image (`BOOTDISK`,
 defaulting to `boot/uboot.img` or `boot/esp.img` in the data directory) unless
