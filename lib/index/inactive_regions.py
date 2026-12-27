@@ -314,6 +314,12 @@ def _closure(names: set[str], state: dict[str, str]) -> set[str]:
     return seen
 
 
+# The exit statuses of a clang that read its input to the end: without an error, or
+# with one in the text, such as the #error of a header that only another header may
+# include.
+READ_TO_END = (0, 1)
+
+
 def _trace(job):
     """Macro state on entry to each wanted header while one source is read.
 
@@ -391,7 +397,7 @@ def _trace(job):
             stack.append(path)
     if whole:
         proc.kill()
-    whole = proc.wait() == 0 or whole
+    whole = proc.wait() in READ_TO_END or whole
     best: dict[str, tuple[dict, int]] = {}
     for fid, (key, _, _, lines, _) in wanted.items():
         if key in entries and key not in best:
@@ -441,7 +447,7 @@ def _preamble(job):
             have.pop(m.group(1), None)
     rc = proc.wait()
     os.unlink(vfs)
-    return have, rc == 0
+    return have, rc in READ_TO_END
 
 
 class Memo:
