@@ -41,7 +41,7 @@ start with `-`, does not match 4 to 16 hex digits (which would be parsed as an
 ID), and belongs to one tree at a time.
 
 `trees` displays the compiler recorded for `vmlinux` under `CC`, such as
-`GNU gcc 16.0.1` or `LLVM clang 21.1.8`. When an existing image has no current
+`GNU gcc 16.2.0` or `LLVM clang 22.1.8`. When an existing image has no current
 compiler record, `(config)` identifies a compiler read from `.config`. `CONFIG`
 shows the SHA-256 of the current `.config`. `COMMIT` shows the source checkout's
 commit. When the last recorded build is at a different commit, `COMMIT` shows

@@ -8,7 +8,7 @@
 # feels like it, and buildroot in particular breaks on new gcc long before the
 # kernel does.  Pinning the build environment to a stable base decouples "what
 # my laptop has today" from "what this kernel was built with".
-FROM ubuntu:26.04
+FROM ubuntu:26.10
 
 ENV DEBIAN_FRONTEND=noninteractive
 # buildroot refuses to configure as root without this; the container IS root.
@@ -46,11 +46,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # kernels: mainline tracks gcc head, an LTS stable series is validated against
 # what shipped with it, and a 2016 kernel predates all of them.
 #
-# 26.04 packages gcc 11 through 16; the three newest are installed here, which is
-# the range a kernel of any age in this workspace needs.  15 is the default and newest
-# RELEASE; 16 is a dated development snapshot (16-2026MMDD, no .0), so it is
-# installed and reachable but is not what /usr/bin/gcc points at.  A tree opting
-# into it is opting into a prerelease compiler, deliberately.
+# 26.10 packages gcc 11 through 16; the three newest are installed here, which is
+# the range a kernel of any age in this workspace needs.  16 is the newest release
+# and the default.  26.04 LTS packages only a development snapshot of it, which is
+# why the base is an interim release.
 #
 # 32-bit runtimes come along for each: arch/x86/boot builds -m32, and a
 # multilib package tracks its own compiler version, so pinning gcc without it
@@ -68,18 +67,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         binutils-aarch64-linux-gnu binutils-riscv64-linux-gnu \
     && rm -rf /var/lib/apt/lists/*
 
-# The unversioned names resolve to 15 -- the newest release, and what a tree
+# The unversioned names resolve to 16 -- the newest release, and what a tree
 # that states no GCC= gets.  Every other version stays reachable by its own
 # name, which is how a tree pins one.
 #
 # The note at the top of this file is not idle: buildroot breaks on new
 # compilers well before the kernel does, so if a rootfs build fails here, point
 # it at an older one (HOSTCC=gcc-14) rather than moving the whole image back.
-RUN ln -sf gcc-15 /usr/bin/gcc && ln -sf g++-15 /usr/bin/g++ \
-    && ln -sf aarch64-linux-gnu-gcc-15 /usr/bin/aarch64-linux-gnu-gcc \
-    && ln -sf aarch64-linux-gnu-g++-15 /usr/bin/aarch64-linux-gnu-g++ \
-    && ln -sf riscv64-linux-gnu-gcc-15 /usr/bin/riscv64-linux-gnu-gcc \
-    && ln -sf riscv64-linux-gnu-g++-15 /usr/bin/riscv64-linux-gnu-g++
+RUN ln -sf gcc-16 /usr/bin/gcc && ln -sf g++-16 /usr/bin/g++ \
+    && ln -sf aarch64-linux-gnu-gcc-16 /usr/bin/aarch64-linux-gnu-gcc \
+    && ln -sf aarch64-linux-gnu-g++-16 /usr/bin/aarch64-linux-gnu-g++ \
+    && ln -sf riscv64-linux-gnu-gcc-16 /usr/bin/riscv64-linux-gnu-gcc \
+    && ln -sf riscv64-linux-gnu-g++-16 /usr/bin/riscv64-linux-gnu-g++
 
 # The linker of a tree that builds with clang (LLVM=1 in its tree.conf); clang
 # and the llvm binutils come in with dwarves above.  It has a layer of its own
@@ -91,7 +90,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # `install` must be GNU coreutils', not uutils'.
 #
-# Ubuntu 26.04 makes uutils coreutils the default and leaves GNU's at
+# Ubuntu makes uutils coreutils the default and leaves GNU's at
 # /usr/bin/gnuinstall.  buildroot checks for this at
 # support/dependencies/dependencies.mk and REFUSES to start, naming
 # uutils/coreutils#12166 -- so a rootfs build here stops before it does anything,

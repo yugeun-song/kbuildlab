@@ -87,7 +87,7 @@ cmd_doctor() {
 }
 
 # ---------------------------------------------------------------- image
-# image        -> containers/Containerfile, Ubuntu 26.04 ($KBL_IMAGE)
+# image        -> containers/Containerfile, Ubuntu 26.10 ($KBL_IMAGE)
 # image legacy -> containers/Containerfile.legacy, Ubuntu 24.04, gcc-9..13 ($KBL_LEGACY_IMAGE)
 cmd_image() {
     local c file tag

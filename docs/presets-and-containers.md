@@ -149,7 +149,7 @@ that name first. kbuildlab selects a runtime in the order `podman`, `docker`,
 `$KBL_CONTAINER` overrides the choice. `podman` comes first because rootless
 podman requires no daemon.
 
-`kbuildlab image` builds the default Ubuntu 26.04 image. `kbuildlab image
+`kbuildlab image` builds the default Ubuntu 26.10 image. `kbuildlab image
 legacy` builds an Ubuntu 24.04 image (`containers/Containerfile.legacy`, gcc-9
 through gcc-13, aarch64 cross only) for building 2016-era kernels with older
 compilers; no default tree uses it. `containers/Containerfile.legacy-gcc6`
@@ -170,9 +170,9 @@ HOSTCC_FLAGS=-fcommon                # appended to HOSTCC only; usually unset
 KCFLAGS=-fvar-tracking-assignments   # appended after the kernel's own CFLAGS
 ```
 
-`LLVM=1` (or `init`/`add --llvm`) builds with the default image's clang 21,
-matching kbuild's `LLVM=1`. `LLVM=-21` selects versioned tools and
-`LLVM=/usr/lib/llvm-21/bin/` selects tools in a directory. `LLVM` is mutually
+`LLVM=1` (or `init`/`add --llvm`) builds with the default image's clang 22,
+matching kbuild's `LLVM=1`. `LLVM=-22` selects versioned tools and
+`LLVM=/usr/lib/llvm-22/bin/` selects tools in a directory. `LLVM` is mutually
 exclusive with `GCC=`, and switching compilers triggers a full rebuild. An
 image built before `lld` was added to `Containerfile` has `clang` without
 `ld.lld`; `config` and `build` stop and report this until you rebuild with
@@ -183,8 +183,8 @@ No single compiler version fits every kernel series. GCC 10 enabled
 Mainline tracks compiler trunk, whereas stable series were validated against
 older toolchains. The compiler choice therefore belongs to each tree, and
 `kbuildlab build` reports which compiler ran. In the default image, unversioned
-`gcc` is **15**; **16** is a dated development snapshot (`16-2026MMDD`) that
-trees opt into explicitly.
+`gcc` is **16**, the newest release; **14** and **15** are there for trees that
+name them.
 
 - `HOSTCC_FLAGS` appends flags to `HOSTCC` (unlike `HOSTCFLAGS`, which would
   replace the kernel's flags) and affects host tools only. This allows **v4.6

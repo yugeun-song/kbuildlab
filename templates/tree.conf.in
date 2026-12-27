@@ -37,8 +37,8 @@ SRC=@SRC@
 # IMAGE=kbuildlab-legacy:latest
 # GCC=13
 # LLVM=1 builds with the image's clang, ld.lld and llvm binutils instead of gcc,
-# as kbuild's own LLVM=1 does; LLVM=-21 takes clang-21 and the rest by version,
-# and LLVM=/usr/lib/llvm-21/bin/ the ones in that directory.
+# as kbuild's own LLVM=1 does; LLVM=-22 takes clang-22 and the rest by version,
+# and LLVM=/usr/lib/llvm-22/bin/ the ones in that directory.
 # It excludes GCC=, and changing it changes the compiler, so the next build
 # starts from scratch.
 # LLVM=1

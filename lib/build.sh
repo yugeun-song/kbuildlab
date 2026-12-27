@@ -141,8 +141,8 @@ _tree_image() {
 _tree_gcc() { kbl_tree_get "$1" GCC; }
 
 # A third key, LLVM, builds with clang instead, and takes kbuild's own LLVM=
-# values: 1 for the image's clang, ld.lld and llvm binutils, -21 for their
-# versioned names (clang-21, ld.lld-21, ...), and /usr/lib/llvm-21/bin/ for the
+# values: 1 for the image's clang, ld.lld and llvm binutils, -22 for their
+# versioned names (clang-22, ld.lld-22, ...), and /usr/lib/llvm-22/bin/ for the
 # ones in that directory.  A tree builds with one compiler, so LLVM and GCC
 # exclude each other.  kbuild reads LLVM=0 as LLVM=1, so 0 is refused, not off.
 _tree_llvm() { # _tree_llvm TREE
