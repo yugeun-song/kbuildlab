@@ -400,20 +400,6 @@ if [[ -r "$_st" ]]; then
             else
                 say "firmware     no symbols: this guest boots ${_ub:-a firmware its run did not record}, not the tree's"
             fi
-            # u-boot linked over the kernel's own entry (riscv64: RAM base +
-            # text_offset, where booti moves the kernel) leaves its symbols bound to
-            # the kernel-stage breakpoints the run-to-_text sets, and gdb 18.1 aborts
-            # in breakpoint_free_objfile when that file is dropped.  On that run they
-            # would only ever describe kernel memory, so they are not loaded at all.
-            if [[ -n "$FWSYM" && $BOOTBREAK -eq 1 ]] && command -v readelf >/dev/null 2>&1; then
-                while read -r _t _off _va _pa _fsz _msz _rest; do
-                    [[ "$_t" == LOAD ]] || continue
-                    ((_bla >= _va && _bla < _va + _msz)) && {
-                        FWSYM=""
-                        break
-                    }
-                done < <(readelf -lW "$FWSYM" 2>/dev/null)
-            fi
         fi
     fi
 fi
@@ -557,6 +543,11 @@ elif [[ -f "$src/vmlinux-gdb.py" ]]; then
     for _d in ${_ext[@]+"${_ext[@]}"}; do _scripts+=" $(kbl_tree_path "$tree" "$_d")"; done
     IEX+=("source $KBL_REPO/lib/gdb-kernel-scripts.py" "$_scripts")
 fi
+FWCMD=""
+if [[ -n "$FWSYM" ]]; then
+    IEX+=("source $KBL_REPO/lib/gdb-firmware.py")
+    FWCMD="fw-symbols \"$FWSYM\" $_bla"
+fi
 declare -a ARGS=(-q)
 if [[ -n "$_binf" ]]; then
     ARGS+=(-nx)
@@ -591,12 +582,6 @@ else
 fi
 [[ $FW_RELOCATED -eq 0 || -n "$FWSYM" ]] \
     || die "attach --stop relocated: no firmware symbols for this guest (it must boot the tree's firmware through uboot)"
-if [[ -n "$FWSYM" && $BOOTBREAK -eq 0 ]]; then
-    ARGS+=(-ex "source ${KBL_REPO}/lib/gdb-firmware.py" -ex "fw-symbols $FWSYM")
-    [[ $FW_RELOCATED -eq 1 ]] && ARGS+=(-ex "fw-relocated")
-elif [[ -n "$FWSYM" && -z "$tool" ]]; then
-    ARGS+=(-ex "add-symbol-file $FWSYM -o 0")
-fi
 # Default: run straight to the kernel's very first instruction (head.S _text),
 # past the QEMU reset shim -- where early-boot debugging begins, and where the
 # pre-MMU physical regime is symbolized so pwndbg's context stops erroring.
@@ -608,6 +593,8 @@ _bootbreak=0
     ARGS+=(-ex "kearly bootbreak")
     _bootbreak=1
 }
+[[ -n "$FWCMD" ]] && ARGS+=(-ex "$FWCMD")
+[[ $FW_RELOCATED -eq 1 ]] && ARGS+=(-ex "fw-relocated")
 # --stop start_kernel: from _text, run on to start_kernel (gdbtools applies the
 # KASLR slide as the high-VA symbol is reached).
 [[ -n "$STOP_AT" ]] && ARGS+=(-ex "break $STOP_AT" -ex "continue")
@@ -664,7 +651,7 @@ if [[ $JSON -eq 1 ]]; then
             label "$(kbl_tree_label "$tree")" src "$src" \
             vmlinux "$vmlinux" arch "$arch" port "$PORT" host "$_gbind" \
             target "${_gbind}:${PORT}" boot "$_eboot" kaslr "${_kaslr:-}" pid "${_r_pid:-}" \
-            state "${_st:-}" gdbtools "$tool" fwsym "$FWSYM" bootbreak "$_bootbreak" \
+            state "${_st:-}" gdbtools "$tool" fwsym "$FWSYM" fwcmd "$FWCMD" bootbreak "$_bootbreak" \
             stop "${STOP:-text}" stop_at "$STOP_AT" --
         printf '%s\0' "${#IEX[@]}" "${IEX[@]}"
         printf '%s\0' "${#ARGS[@]}" "${ARGS[@]}"

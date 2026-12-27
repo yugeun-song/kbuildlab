@@ -211,6 +211,10 @@ Place such a breakpoint at a less frequently executed location if possible.
   `EXT_MODULES`, and refuses one of another build than the guest loaded. Each
   module takes about 14 MB of GDB's memory. A `gdb -batch` session has no
   prompt, so run `lx-symbols` there yourself.
+- **U-Boot**: `fw-symbols` (`lib/gdb-firmware.py`) reads U-Boot's symbols at the
+  address where U-Boot runs. It starts at its link address and moves itself
+  early in its run. The symbols go when the kernel starts, and come back after
+  a reset.
 
 Under `run --kvm`, QEMU writes a software breakpoint into the guest's memory, so
 GDB cannot set one in the kernel before the kernel has mapped itself. Until then
@@ -578,8 +582,8 @@ as `firmware.conf` matches the registered state.
 
 `attach --stop firmware` stops at the firmware's first instruction. `attach
 --stop relocated` runs U-Boot until relocation finishes and stops in
-`board_init_r`. Both modes load `SYMBOLS` via `fw-symbols` at the link address
-and again at the relocated address (`gd->reloc_off`).
+`board_init_r`. GDB reads the symbols from `SYMBOLS`, at the address where the
+firmware runs ("Symbols of modules, U-Boot and a KASLR kernel").
 
 ## Boot information
 
