@@ -168,7 +168,9 @@ lib/host.sh               doctor, image, containers
 lib/run-qemu.sh           run launcher (lib/qemufw.py finds OVMF descriptors;
                           lib/winsize.py forwards terminal resizes over virtio-serial)
 lib/run-gdb.sh            attach for gdb and LLDB (lib/pwndbg-lldb-attach.py drives pwndbg-lldb;
-                          lib/gdb-symbols.py writes the riscv64 symbols gdb reads)
+                          lib/gdb-symbols.py writes the riscv64 symbols gdb reads;
+                          lib/gdb-kernel-scripts.py loads the kernel's lx-* commands;
+                          lib/gdb-module-symbols.py follows the modules the guest loads)
 lib/run-drgn.sh           drgn launcher (lib/qmp.py talks QMP)
 lib/resume.sh             resume paused guests over QMP
 lib/cli.py                command option definitions for --help and Tab completion
@@ -180,9 +182,10 @@ templates/                tree.conf templates for arm64, riscv64, and x86_64
 scripts/drgn/ops.py       drgn helper to resolve handler table slots in guest memory
 completions/              bash, zsh, and fish completions (kbuildlab.bash, _kbuildlab, kbuildlab.fish)
 lab/                      recorded tree configs, fragments, and workspace scripts
-tests/                    standalone test scripts covering tree.conf, cli.py, tag view,
-                          build outputs, drivers.py, fdt.py, dt/firmware refusals, rm/prune,
-                          live guest runs (guest.py, dt-guest.py), and formatting/English (style.py)
+tests/                    standalone test scripts covering tree.conf, cli.py, tag view, clangd,
+                          build outputs, stamps, drivers.py, fdt.py, dt/firmware refusals, rm/prune,
+                          live guest runs (guest.py, gdb-guest.py, dt-guest.py), and
+                          formatting/English (style.py)
 ```
 
 Shell scripts compose commands and manage their processes. Python code parses

@@ -41,7 +41,7 @@ kbuildlab run [tree] [options] [-- QEMU ARGS]
 kbuildlab attach [tree] [options] [-- GDB ARGS]
   --no-bootbreak|--raw       attach to an already-booted guest, no run-to-_text
   --stop text|firmware|relocated|start_kernel   where to stop (default text = head.S _text)
-  --kernel-scripts           autoload GDB's kernel Python helpers in RISC-V early attach
+  --kernel-scripts           load the kernel's lx-* commands with --full-symbols too
   --full-symbols             read a riscv64 vmlinux with its macros and assembler labels
   --port|-p N                attach by port; the tree comes from the guest's run state
   --list|-l                  list live guests and exit; never prompts
@@ -111,8 +111,8 @@ at the first virtual stop, crossing catcher, breakpoint siblings, and
 firmware boots and x86's direct-boot decompressor address; both are also passed
 explicitly for older gdbtools). Environment variables and `tree.conf` override
 each setting, including empty values (`GDBTOOLS_PANELS=` turns the panels off).
-`attach` also passes `add-auto-load-safe-path <source>` so the kernel's `lx-*`
-helpers load without editing gdb init files.
+`attach` also loads the kernel's `lx-*` commands, without an entry in gdb's init
+files ("Breakpoints and watchpoints").
 
 A tree built with clang (`CONFIG_CC_IS_CLANG=y` in `.config`) attaches with
 LLDB instead: `pwndbg-lldb` when installed, otherwise `lldb`, or `$KBL_LLDB`
@@ -170,17 +170,25 @@ labels and without `.debug_macro` (`lib/gdb-symbols.py`), written to
 Addresses, types, variables and lines are the same. Macros such as `PAGE_SIZE`
 are unknown to GDB in such a session. `--full-symbols` reads `vmlinux` itself.
 
-For RISC-V early stops, `attach` skips automatic Python scripts from ELF
-objects. The kernel's `vmlinux-gdb.py` resolves many DWARF constants before
-GDB connects. Use `--kernel-scripts` to load it at startup or
-`python sys.path.insert(0, "scripts/gdb")` and then
-`source scripts/gdb/vmlinux-gdb.py` in GDB after the stop. Kernel symbols and
-the explicitly loaded gdbtools commands are available at the initial stop.
-When the run record shows that KASLR is off, a RISC-V attach also skips
-automatic slide detection and the internal MMU-crossing breakpoint. Session
-overrides in the environment or `tree.conf` still apply. With KASLR on, GDB
-can spend time resolving `kernel_map` from full debug information at the
-MMU crossing, before the first C breakpoint.
+The kernel's `vmlinux-gdb.py` adds the `lx-*` commands. While it loads, it
+computes constants such as `(slab_flags_t)1`. GDB 18.1 looks for the typedef in
+the current source file. When the typedef is not there, GDB reads the debug
+information of every source file that uses it: on an x86_64 v7.3, this one
+constant took 25 seconds and 3 GB of memory. `attach` therefore loads the scripts
+with `mm/slub.c` as the current source file (`lib/gdb-kernel-scripts.py`), which
+takes 1 second. With `--full-symbols`, `attach` leaves the scripts of a riscv64
+kernel out, because they take over 9 GB there; `--kernel-scripts` loads them.
+
+A typedef that you type at a stop in assembler code, such as the kernel's first
+instruction, starts the same search: `print (u64)1` took 86 seconds and 7.5 GB
+there. Write `unsigned long` instead. At a stop in C code the source file has the
+common typedefs, and such an expression costs nothing.
+
+When the run record shows that KASLR is off, a RISC-V attach skips automatic
+slide detection and the internal MMU-crossing breakpoint. Session overrides in
+the environment or `tree.conf` still apply. With KASLR on, GDB can spend time
+resolving `kernel_map` from full debug information at the MMU crossing, before
+the first C breakpoint.
 
 QEMU TCG supports hardware watchpoints in system emulation. Use a small,
 addressable object such as `watch -location system_state` and check that GDB
@@ -189,6 +197,26 @@ which is expensive over the remote connection. `show breakpoint condition-evalua
 reports whether GDB can evaluate breakpoint conditions on the target. When it
 evaluates a condition on the host, every hit crosses the remote connection.
 Place such a breakpoint at a less frequently executed location if possible.
+
+### Symbols of modules, U-Boot and a KASLR kernel
+
+`attach` keeps GDB's symbols true to what the guest has in memory.
+
+- **Modules**: the kernel's `lx-symbols` command starts by itself at the first
+  prompt (`lib/gdb-module-symbols.py`). GDB reads a module's symbols before its
+  init code runs, so a pending breakpoint in it hits. `rmmod`, a reboot and the
+  end of the guest take the symbols away. The kernel frees a module's init code
+  after it has run: a breakpoint there is then disabled until the module is
+  loaded again. GDB looks for a module's file in the kernel tree and in
+  `EXT_MODULES`, and refuses one of another build than the guest loaded. Each
+  module takes about 14 MB of GDB's memory. A `gdb -batch` session has no
+  prompt, so run `lx-symbols` there yourself.
+
+Under `run --kvm`, QEMU writes a software breakpoint into the guest's memory, so
+GDB cannot set one in the kernel before the kernel has mapped itself. Until then
+use `hbreak`, at most four at a time, for example `hbreak start_kernel`. Modules
+are followed from the first prompt after that. A breakpoint in a function that
+runs all the time, such as `ksys_read`, takes about 0.15 seconds per hit there.
 
 ## Several guests of one tree
 

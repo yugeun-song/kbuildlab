@@ -29,7 +29,7 @@ kbuildlab attach [TREE] [options] [-- GDB ARGS]
 
   --no-bootbreak|--raw   attach without running to _text (already-booted guest)
   --stop WHERE           text (default) | firmware | relocated | start_kernel
-  --kernel-scripts      load GDB's kernel Python scripts during RISC-V early attach
+  --kernel-scripts       load the kernel's lx-* commands with --full-symbols too
   --full-symbols         read a riscv64 vmlinux itself, with its macros and assembler
                          labels: over 4 GB of memory (default: a copy without them)
   --port|-p N            attach by gdb port; the tree is recovered from the
@@ -548,11 +548,14 @@ fi
 # added to any init file.
 declare -a IEX=("set pagination off" "add-auto-load-safe-path $src" "cd $src"
     "set logging file $PWD/gdb.txt")
-if [[ $KERNEL_SCRIPTS -eq 1 ]]; then
-    IEX+=("set auto-load python-scripts on")
-elif [[ "$arch" == riscv64 && $BOOTBREAK -eq 1 && -f "$src/vmlinux-gdb.py" ]]; then
+if [[ "$arch" == riscv64 && $FULL_SYMBOLS -eq 1 && $KERNEL_SCRIPTS -eq 0 ]]; then
     IEX+=("set auto-load python-scripts off")
-    say "kernel scripts deferred for RISC-V early attach (use --kernel-scripts to autoload)"
+    say "lx commands  off: with --full-symbols they take over 9 GB of memory (--kernel-scripts loads them)"
+elif [[ -f "$src/vmlinux-gdb.py" ]]; then
+    _scripts="kernel-scripts $vmlinux"
+    read -r -a _ext <<<"$(kbl_tree_get "$tree" EXT_MODULES)"
+    for _d in ${_ext[@]+"${_ext[@]}"}; do _scripts+=" $(kbl_tree_path "$tree" "$_d")"; done
+    IEX+=("source $KBL_REPO/lib/gdb-kernel-scripts.py" "$_scripts")
 fi
 declare -a ARGS=(-q)
 if [[ -n "$_binf" ]]; then
