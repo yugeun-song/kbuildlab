@@ -276,7 +276,8 @@ kbl_mem_bytes() { # kbl_mem_bytes VALUE: the leading size of a -m value, as qemu
         u = toupper(substr(m, length(m))); n = m + 0
         if (u == "K") n *= 1024; else if (u == "G") n *= 1024 ^ 3
         else if (u == "T") n *= 1024 ^ 4; else n *= 1024 ^ 2
-        printf "%.0f\n", n
+        step = 8192  # qemu rounds up to a multiple of this
+        printf "%.0f\n", int((n + step - 1) / step) * step
     }'
 }
 kbl_smp_count() { # kbl_smp_count VALUE: the number of CPUs at the head of a -smp value, as qemu reads it

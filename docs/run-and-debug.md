@@ -220,7 +220,11 @@ Place such a breakpoint at a less frequently executed location if possible.
 - **KASLR**: gdbtools moves the kernel's symbols to the base that the kernel
   chose. In LLDB, and in GDB without gdbtools, they stay at their link
   addresses, where this kernel does not run. `attach` says so, and refuses
-  `--stop start_kernel`.
+  `--stop start_kernel`. An x86_64 guest under UEFI shows that base only in its
+  RAM. `run` therefore gives QEMU the RAM as a file, and gdbtools finds the
+  kernel there: `attach` to a guest with 4 GiB takes 4 seconds instead of 47.
+  Without the file, when QEMU arguments of your own (`-m`, `-numa`, `-mem-path`
+  or a memory backend) arrange the RAM, it takes the longer way.
 
 Under `run --kvm`, QEMU writes a software breakpoint into the guest's memory, so
 GDB cannot set one in the kernel before the kernel has mapped itself. Until then
@@ -349,6 +353,8 @@ through `attach --json`. Its `KBL_*` keys are only added, never renamed. Recorde
   checks it before loading kernel symbols;
 - KASLR state, SSH port, and effective kernel command line (which firmware
   boots pass internally rather than on QEMU's command line);
+- the file with the guest's RAM (`KBL_RAM_FILE`) of an x86_64 guest with KASLR
+  under UEFI;
 - QMP port and Unix socket;
 - QEMU's PID and `/proc` start time, which distinguish a stale state file from
   a new process reusing the same port.

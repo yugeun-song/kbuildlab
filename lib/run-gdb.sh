@@ -373,6 +373,8 @@ if [[ -r "$_st" ]]; then
     _bmode="$(sed -n 's/^KBL_BOOT=//p' "$_st" | head -1)"
     _bla="$(sed -n 's/^KBL_LOADADDR=//p' "$_st" | head -1)"
     _kaslr="$(sed -n 's/^KBL_KASLR=//p' "$_st" | head -1)"
+    _ramfile="$(sed -n 's/^KBL_RAM_FILE=//p' "$_st" | head -1)"
+    [[ -z "$_ramfile" || -n "${GDBTOOLS_RAM_FILE+x}" ]] || export GDBTOOLS_RAM_FILE="$_ramfile"
     if [[ "$_bmode" == uefi && $BOOTBREAK -eq 1 && -z "$_bla${GDBTOOLS_ENTRY_PA:-}" ]]; then
         die "attach: this UEFI guest recorded no UEFI_ENTRY for an early kernel stop
        use --raw to attach at the current instruction, or set UEFI_ENTRY to the
@@ -505,14 +507,11 @@ _eboot="${_bmode:-$(kbl_tree_boot "$tree")}"
 # x86 KASLR recovery reads the decompressor's vmlinux; hand its path over so
 # `kearly kaslr` works.
 if [[ "$arch" == "x86_64" ]]; then
-    # The recovery is opt-in, and only this launcher knows how the guest was booted:
-    # a firmware chain passes the kernel command line itself, so it is not on QEMU's
-    # own command line to be read back.  Stated for every x86 attach -- whether the
-    # decompressor's vmlinux happens to be on disk is a separate fact, carried
-    # separately below.
-    if [[ "${_kaslr:-}" == 1 ]]; then
-        [[ -z "${GDBTOOLS_X86_KASLR:-}" ]] && export GDBTOOLS_X86_KASLR=1
-    fi
+    # Only this launcher knows how the guest was booted: a firmware chain passes the
+    # kernel command line itself, so it is not on QEMU's own command line to be read
+    # back.  Stated for every x86 attach -- whether the decompressor's vmlinux happens
+    # to be on disk is a separate fact, carried separately below.
+    [[ -n "${GDBTOOLS_X86_KASLR:-}" ]] || export GDBTOOLS_X86_KASLR="$_kaslr"
     _decomp="$src/arch/x86/boot/compressed/vmlinux"
     if [[ -f "$_decomp" ]]; then
         [[ -z "${GDBTOOLS_X86_DECOMP_VMLINUX:-}" ]] && export GDBTOOLS_X86_DECOMP_VMLINUX="$_decomp"

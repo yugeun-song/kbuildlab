@@ -446,10 +446,12 @@ USAGE
     kbl_qemu_take_append ${EXTRA[@]+"${EXTRA[@]}"}
     EXTRA=(${_KBL_QEMU_REST[@]+"${_KBL_QEMU_REST[@]}"})
     _rappend=(${_KBL_QEMU_APPEND[@]+"${_KBL_QEMU_APPEND[@]}"})
+    _ownram=0 # whether these arguments arrange the guest's memory themselves
     for _arg in "${_qargs[@]}" "${EXTRA[@]}"; do
         case "$_arg" in
             -daemonize | --daemonize) die "QEMU -daemonize cannot be used with the guest launcher" ;;
             -gdb | --gdb | -s) die "set the GDB endpoint with --port and GDB_BIND" ;;
+            -m | --m | -mem-path | --mem-path | -numa | --numa | *memory-backend*) _ownram=1 ;;
         esac
     done
     # KASLR, from everything that may ask for it (lib/cmdline.sh): --kaslr and
@@ -1046,6 +1048,14 @@ USAGE
     # floppy, parallel port and VGA.
     declare -a CMD=("$qemu" -machine "$machine" -m "$MEM" -smp "$SMP" -nographic -nodefaults
         -chardev stdio,id=kblcon,mux=on,signal=off)
+    # Under UEFI, x86 KASLR puts the kernel at an address that only the guest's RAM tells.
+    # attach looks for it there, in 4 seconds instead of 47 on a guest with 4 GiB when the
+    # RAM is a file.
+    _sharedram=0
+    if [[ "$arch:$BOOT:$KASLR:$_ownram" == x86_64:uefi:1:0 && -n "$_membytes" ]]; then
+        _sharedram=1
+        CMD+=(-object "memory-backend-memfd,id=kblram,size=$_membytes,share=on" -machine memory-backend=kblram)
+    fi
     # On a board the console is one of its UARTs; the UARTs before it get a null backend.
     for ((_u = 0; _u < _buart; _u++)); do CMD+=(-serial null); done
     CMD+=(-serial chardev:kblcon -object monitor-hmp,id=kblhmp,chardev=kblcon,readline=on)
@@ -1777,6 +1787,7 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
         [[ -n "$_dtb" && -n "$_fa" ]] && rec+=("KBL_DTB_ADDR=$_fa")
         [[ -n "$_sdboot" ]] && rec+=("KBL_SYSDISK=$_sdboot")
         [[ -n "$board" ]] && rec+=("KBL_BOARD=$board")
+        [[ $_sharedram -eq 1 ]] && rec+=("KBL_RAM_FILE=$(find "/proc/$qpid/fd" -lname '/memfd:memory-backend-memfd*' -print -quit)")
         # Written whole and renamed into place.  Appending KBL_LOADADDR separately, as
         # this used to, left a window of several hundred milliseconds (mkimage, mcopy,
         # a 90 MB cp) in which `attach` could read a record that said BOOT=uboot with
