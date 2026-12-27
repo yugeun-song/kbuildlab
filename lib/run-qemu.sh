@@ -407,17 +407,10 @@ USAGE
     # persistence) instead. Matches the exact -drive file= a live QEMU would carry.
     # The system disk of ROOT=disk is checked the same way, under its drive id hd0.
     _persist_busy() { # _persist_busy DISK [DRIVE-ID]
-        local disk="$1" id="${2:-kblpersist}" c
-        for c in /proc/[0-9]*/cmdline; do
-            [[ -r "$c" ]] || continue
-            # The live -drive arg is "if=none,file=<disk>,format=raw,id=kblpersist"; match
-            # that identifying tail as a substring (not a whole-line -x match, which the
-            # if=none, prefix would defeat).
-            # A process can exit between the glob and the read; bash itself would
-            # report the failed redirection, so the group takes the message.
-            { tr '\0' '\n' <"$c"; } 2>/dev/null | grep -qF "file=${disk},format=raw,id=${id}" && return 0
-        done
-        return 1
+        # The live -drive argument is "if=none,file=DISK,format=raw,id=ID"; its end is
+        # matched.  grep reads the pattern from its input, so its own command line, or
+        # another launcher's grep, never holds it.
+        grep -qsF -f - /proc/[0-9]*/cmdline <<<"file=$1,format=raw,id=${2:-kblpersist}"
     }
 
     image_rel="$(kbl_tree_get "$tree" KERNEL_IMAGE_REL)"
