@@ -42,7 +42,7 @@ _update_report() { # _update_report TREE BEFORE
                 && say "config       ${#names[@]} $kind: ${names[*]:0:12}${names[12]:+ ...}"
         done
     fi
-
+    return 0
 }
 
 # One stage of an update, in a subshell so a `die` inside it ends only that

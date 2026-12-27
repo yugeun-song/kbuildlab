@@ -4,13 +4,15 @@
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "lib"))
 import preset
 
 
@@ -96,6 +98,27 @@ class Presets(unittest.TestCase):
         guard = SimpleNamespace(state=self.state, source=self.root, config=self.config, refresh=False)
         with self.assertRaisesRegex(ValueError, "CONFIG_KBUILD_TEST_EXTRA: approved absent, got y"):
             preset.guard(guard)
+
+    def test_update_goes_on_whatever_olddefconfig_changed(self):
+        before = self.root / "before.config"
+        before.write_text("CONFIG_A=y\n")
+        script = (
+            'source "$1/lib/common.sh"; source "$1/lib/update.sh"; '
+            'root="$2"; kbl_tree_src() { echo "$root"; }; _update_report tree "$3"'
+        )
+        for config, report in {
+            "CONFIG_A=y\n": "unchanged by this update",
+            "CONFIG_A=y\nCONFIG_B=y\n": "1 new: CONFIG_B",
+            "\n": "1 gone: CONFIG_A",
+            "CONFIG_A=m\n": "1 changed: CONFIG_A",
+        }.items():
+            with self.subTest(report):
+                self.config.write_text(config)
+                r = subprocess.run(
+                    ["bash", "-c", script, "bash", REPO, self.root, before], capture_output=True, text=True
+                )
+                self.assertIn(report, r.stdout)
+                self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":
