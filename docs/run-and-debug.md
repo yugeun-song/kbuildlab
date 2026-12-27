@@ -147,6 +147,11 @@ devices request, as udev would, so emulated controllers bind automatically. If
 the staged archive is older than the build's modules, `run` skips the archive
 and prints a notice.
 
+QEMU reads an eMMC at 5 MB/s, because it handles each byte on its own. With
+`STORAGE=emmc`, `run` therefore writes the kernel gzipped (`/Image.gz`) for
+U-Boot, which unpacks it. That saves 5 to 7 seconds of each boot. A firmware
+built without `CONFIG_CMD_UNZIP` gets `/Image`.
+
 `--boot uboot` and `--boot uefi` require a pre-built disk image (`BOOTDISK`,
 defaulting to `boot/uboot.img` or `boot/esp.img` in the data directory) unless
 `ROOT=disk` is used. `--persist` requires an `S45persist` init script in the

@@ -1224,6 +1224,14 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
                 _fat="${shmdisk}@@1M"
                 _bfull="larger than the free space in $bd? rebuild it: firmware/build-bootdisk.sh"
             fi
+            # QEMU reads an eMMC at 5 MB/s, because it handles every byte on its own.  The
+            # kernel goes there gzipped, and the firmware unpacks it from the page behind
+            # the place it is loaded to.
+            _kgz=""
+            if [[ "$STORAGE" == emmc ]] && grep -qsx 'CONFIG_CMD_UNZIP=y' "$_fwcfg"; then
+                _page="$(getconf PAGESIZE)"
+                _kgz="$(printf '%#x' $(((la + $(stat -L -c%s "$image") + _page - 1) / _page * _page)))"
+            fi
             # u-boot ignores QEMU -append, so this run's bootargs ride in boot.scr.
             # The initrd is loaded, and named to booti, only when there is one: `-`
             # in its place is how booti is told there is none.  Loading it anyway
@@ -1245,7 +1253,11 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
                     "$_fa" >"$_bc"
             else
                 {
-                    printf 'load %s %s /Image\n' "$_ldev" "$la"
+                    if [[ -n "$_kgz" ]]; then
+                        printf 'load %s %s /Image.gz\nunzip %s %s\n' "$_ldev" "$_kgz" "$_kgz" "$la"
+                    else
+                        printf 'load %s %s /Image\n' "$_ldev" "$la"
+                    fi
                     [[ -n "$_dtb" ]] && printf 'load %s %s /%s\nsetenv fdt_high 0xffffffffffffffff\n' "$_ldev" "$_fa" "$_dtname"
                     [[ -n "$INITRD" ]] && printf 'load %s %s /rootfs.cpio.gz\n' "$_ldev" "$ra"
                     printf "setenv bootargs '%s'\n" "$append"
@@ -1273,8 +1285,13 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
             # be shadowed by the one baked in.  That failure has no symptom: the
             # guest boots either way, and only the version string says which.
             if [[ -z "$PROBE" ]]; then
-                mcopy -o -i "$_fat" "$image" ::/Image \
-                    || die "could not write $image into $_bdisk -- $_bfull"
+                if [[ -n "$_kgz" ]]; then
+                    mdel -i "$_fat" ::/Image >/dev/null 2>&1 || true
+                    gzip -1 -c "$image" | mcopy -o -i "$_fat" - ::/Image.gz
+                else
+                    mdel -i "$_fat" ::/Image.gz >/dev/null 2>&1 || true
+                    mcopy -o -i "$_fat" "$image" ::/Image
+                fi || die "could not write $image into $_bdisk -- $_bfull"
                 if [[ -n "$INITRD" ]]; then
                     mcopy -o -i "$_fat" "$INITRD" ::/rootfs.cpio.gz \
                         || die "could not write $INITRD into the boot-disk copy (see above)"
