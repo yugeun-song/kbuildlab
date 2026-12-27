@@ -821,6 +821,66 @@ def warned_stage(root):
     )
 
 
+def boots_together(root):
+    repo = os.path.dirname(here)
+    top = os.path.join(root, "boots")
+    os.makedirs(top)
+    trees = ("one", "two", "slow", "flaky", "lost", "unscanned", "broken")
+    for t in trees:
+        os.makedirs(os.path.join(top, t))
+    script = """
+KBL_REPO="%s" T="%s"
+source $KBL_REPO/lib/common.sh; source $KBL_REPO/lib/update.sh
+nproc() { echo 64; }
+kbl_tree_id() { echo "$1"; }
+kbl_tree_label() { echo "$1"; }
+note() { echo "$*" >>"$T/order"; }
+_drv_scanned() { [[ "$1" != broken ]] || die "DRIVERS is wrong"; [[ "$1" != unscanned ]]; }
+_drv_check() {
+    note "check $1"
+    case "$1" in
+        one) until [[ -e "$T/two.up" ]]; do sleep 0.05; done; echo "a new warning" >>"$_KBL_NOTES" ;;
+        two) touch "$T/two.up" ;;
+        slow) sleep 1; note "slow done" ;;
+        *) die "$1 did not boot" ;;
+    esac
+}
+_update_drivers() { note "alone $1"; [[ "$1" != lost ]] || die "$1 lost a driver"; }
+_update_stale() { note "stale $*"; }
+_KBL_BOOT_QUEUE=(one two $'slow\\tcurrent' flaky lost unscanned broken)
+: >"$T/record"
+_update_boots "$T/record" 0 --fresh; echo "rc $?"
+_KBL_BOOT_QUEUE=(two)
+_update_boots "$T/record" 0; echo "rc $?"
+_KBL_BOOT_QUEUE=()
+_update_boots "$T/record" 0; echo "rc $?"
+""" % (repo, top)
+    r = subprocess.run(["bash", "-uc", script], capture_output=True, text=True, timeout=60)
+    with open(os.path.join(top, "order")) as f:
+        order = f.read().splitlines()
+    with open(os.path.join(top, "record")) as f:
+        rows = [line.split("\t")[:3] for line in f.read().splitlines()]
+    last = {name: result for name, stage, result in rows if stage == "boot"}
+    check(
+        [line for line in r.stdout.splitlines() if line.startswith("rc ")] == ["rc 1", "rc 0", "rc 0"],
+        "update: only a tree that fails alone fails the boots: %s %s" % (r.stdout, r.stderr),
+    )
+    check(
+        last == {**dict.fromkeys(trees, "ok"), "one": "warn", "lost": "fail"},
+        "update: each tree has the result of its last boot: %s" % last,
+    )
+    alone = [line for line in order if line.startswith("alone ")]
+    check(
+        sorted(alone) == ["alone broken", "alone flaky", "alone lost", "alone two", "alone unscanned"]
+        and order.index("slow done") < order.index(alone[0]),
+        "update: a tree that needs a scan, or failed beside others, boots after them: %s" % order,
+    )
+    check(
+        [line for line in order if line.startswith("stale ")] == ["stale slow %s/record 0 --fresh" % top],
+        "update: the indexes of a tree with a current build are looked at after its boot: %s" % order,
+    )
+
+
 def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -831,6 +891,7 @@ def main(argv):
         mode_and_usage()
         verified(root)
         warned_stage(root)
+        boots_together(root)
         unbuilt(root)
         parsers(root)
         checks(root)

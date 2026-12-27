@@ -183,6 +183,11 @@ _drv_stale() { # _drv_stale TREE: are the machines a scan would boot others than
     [[ "$have" != "$want" ]]
 }
 
+_drv_scanned() { # _drv_scanned TREE: does a scan of the machines it boots on today exist?
+    _drv_mode "$1"
+    [[ "$_KBL_DRV_MODE" != all && -s "$(_drv_record "$1")" ]] && ! _drv_stale "$1"
+}
+
 _drv_verified() { # _drv_verified TREE: did every scanned machine boot this very build, all bound?
     local b
     [[ "$(kbl_tree_get "$1" DRIVERS)" == all ]] && return 0

@@ -62,7 +62,7 @@ no options, `update` performs each stage in order:
    options before building.
 3. Rebuilds the kernel and modules incrementally.
 4. Boots each unverified build (including builds made by `kbuildlab build`) on
-   the machines its drivers were scanned on (`BOOT`; see
+   the machines its drivers were scanned on, several trees at once (`BOOT`; see
    [Device drivers](docs/run-and-debug.md#device-drivers)).
 5. Refreshes `ctags`, `cscope`, `gtags`, `clangd`'s database and index, and
    `kmx`.
@@ -97,10 +97,10 @@ Every step uses all available CPU cores by default. `make` and `ctags` use
 all cores, except that `clangd` scales down when free memory is tight
 (`KBL_CLANGD_JOBS` and `KBL_KMX_JOBS` cap them). Because `cscope` and `gtags`
 are single-threaded, each runs as one process alongside `ctags`. Kernels build
-one at a time on all cores, while indexing runs up to half the core count of
-trees concurrently whenever memory is free. Each tree's log prints as a whole
-when that tree finishes. Writing commands clean up every process and container
-they started, even when interrupted.
+one at a time on all cores, while the boots and then the indexing run up to half
+the core count of trees concurrently whenever memory is free. Each tree's log
+prints as a whole when that tree finishes. Writing commands clean up every
+process and container they started, even when interrupted.
 
 All stages work incrementally first and discard only what no longer fits:
 

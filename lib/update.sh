@@ -1,5 +1,6 @@
-# `update`: one pass over a tree -- check, sync, keep .config, incremental
-# build, modules, a boot on each scanned machine, indexes -- then a summary.
+# `update`: one pass over the trees -- check, sync, keep .config, incremental
+# build and modules one tree at a time, then a boot on each scanned machine and
+# the indexes for several trees at once -- then a summary.
 # Sourced by bin/kbuildlab after lib/common.sh.
 
 # ---------------------------------------------------------------- update
@@ -99,7 +100,7 @@ _update_fetch() { # _update_fetch TREE DIR
 }
 
 _update_replay() { # _update_replay RECORD NAME STAGE DIR
-    local rc secs
+    local rc secs res=ok
     cat "$4/$3.log" 2>/dev/null
     if [[ -r "$4/$3.rc" ]]; then
         read -r rc secs <"$4/$3.rc"
@@ -107,14 +108,63 @@ _update_replay() { # _update_replay RECORD NAME STAGE DIR
         bad "$3 did not finish"
         rc=1 secs=0
     fi
-    printf '%s\t%s\t%s\t%s\n' "$2" "$3" "$([[ $rc -eq 0 ]] && echo ok || echo fail)" "$secs" >>"$1"
+    [[ ! -s "$4/$3.notes" ]] || res=warn
+    [[ $rc -eq 0 ]] || res=fail
+    printf '%s\t%s\t%s\t%s\n' "$2" "$3" "$res" "$secs" >>"$1"
     return "$rc"
 }
 
-KBL_INDEX_ROOM_MB=3072
+KBL_POOL_ROOM_MB=3072
+
+# How many trees go through a stage at once: up to half the cores' worth.
+_update_width() { # _update_width TREES
+    local width=$(($(nproc) / 2))
+    ((width > $1)) && width=$1
+    ((width < 1)) && width=1
+    echo "$width"
+}
+
+# Run a stage for several trees at once.  Another tree starts only with memory to begin
+# on.  RUN gets an entry, "TREE" or "TREE<tab>WORDS", and the tree's directory, where it
+# leaves STAGE.log and STAGE.rc.  Each tree's log is shown whole when it ends.
+_update_pool() { # _update_pool RECORD STAGE WIDTH RUN ENTRY...
+    local rec="$1" stage="$2" width="$3" run="$4" tmp entry tree rc=0
+    local -a active=()
+    shift 4
+    tmp="$(dirname "$rec")"
+    _update_pool_collect() {
+        local -a still=()
+        local t
+        for t in "${active[@]+"${active[@]}"}"; do
+            if [[ -e "$tmp/$(kbl_tree_id "$t")/$stage.rc" ]]; then
+                head1 "== $(kbl_tree_label "$t")"
+                _update_replay "$rec" "$(kbl_tree_label "$t")" "$stage" "$tmp/$(kbl_tree_id "$t")" || rc=1
+            else
+                still+=("$t")
+            fi
+        done
+        active=("${still[@]+"${still[@]}"}")
+    }
+    for entry in "$@"; do
+        tree="${entry%%$'\t'*}"
+        while ((${#active[@]} >= width)) || { ((${#active[@]} > 0)) \
+            && (($(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo) < KBL_POOL_ROOM_MB)); }; do
+            wait -n
+            _update_pool_collect
+        done
+        rm -f "$tmp/$(kbl_tree_id "$tree")/$stage.rc"
+        "$run" "$entry" "$tmp/$(kbl_tree_id "$tree")" &
+        active+=("$tree")
+    done
+    while ((${#active[@]} > 0)); do
+        wait -n
+        _update_pool_collect
+    done
+    return $rc
+}
 
 _update_one() { # _update_one TREE RECORD NOTAGS DIR PID [TAGS-OPTION...]
-    local tree="$1" rec="$2" notags="$3" d="$4" pid="$5" name src before synced=1
+    local tree="$1" rec="$2" notags="$3" d="$4" pid="$5" name before synced=1
     shift 5
     name="$(kbl_tree_label "$tree")"
     head1 "== $name"
@@ -129,36 +179,20 @@ _update_one() { # _update_one TREE RECORD NOTAGS DIR PID [TAGS-OPTION...]
         warn "fetching $name failed again (above); building it as it is checked out"
         synced=0
     fi
-    src="$(kbl_tree_src "$tree")" || return 1
     if [[ $synced -eq 1 ]] && _build_current "$tree"; then
-        local at p booted=0
-        local -a stale=()
-        at="$(_src_head "$src" | cut -c1-12)"
         printf '%s\t%s\t%s\t%s\n' "$name" config same 0 "$name" build same 0 >>"$rec"
         if _drv_verified "$tree"; then
             printf '%s\t%s\t%s\t%s\n' "$name" boot same 0 >>"$rec"
+            _update_stale "$tree" "$rec" "$notags" "$@"
         else
-            say "current      built at $at, the newest commit, but not yet booted against its scan"
-            _update_stage "$rec" "$name" boot _update_drivers "$tree" || booted=1
+            say "current      built at $(_update_at "$tree"), the newest commit, but not yet booted against its scan"
+            _KBL_BOOT_QUEUE+=("$tree"$'\t'current)
         fi
-        if [[ "$notags" == 1 ]]; then
-            printf '%s\t%s\t%s\t%s\n' "$name" tags skip 0 >>"$rec"
-            say "current      built at $at, the newest commit; config and build skipped"
-            return "$booted"
-        fi
-        for p in tags clangd kmx; do
-            if [[ $# -gt 0 ]] || ! _part_current "$tree" "$p"; then stale+=("$p"); fi
-        done
-        if [[ ${#stale[@]} -eq 0 ]]; then
-            printf '%s\t%s\t%s\t%s\n' "$name" tags same 0 >>"$rec"
-            say "current      built and indexed at $at, the newest commit; skipped"
-            return "$booted"
-        fi
-        say "current      built at $at, the newest commit; config and build skipped, redoing ${stale[*]}"
-        _KBL_INDEX_QUEUE+=("$tree"$'\t'"${stale[*]}")
-        return "$booted"
+        return 0
     fi
     # Taken before olddefconfig resolves the managed configuration.
+    local src
+    src="$(kbl_tree_src "$tree")" || return 1
     before="$(dirname "$rec")/config.before"
     rm -f "$before"
     [[ -f "$src/.config" ]] && cp -p "$src/.config" "$before"
@@ -168,14 +202,43 @@ _update_one() { # _update_one TREE RECORD NOTAGS DIR PID [TAGS-OPTION...]
     }
     rm -f "$before"
     _update_stage "$rec" "$name" build cmd_build "$tree" || return 1
-    local booted=0
-    _update_stage "$rec" "$name" boot _update_drivers "$tree" || booted=1
+    _KBL_BOOT_QUEUE+=("$tree")
     if [[ "$notags" == 1 ]]; then
         printf '%s\t%s\t%s\t%s\n' "$name" tags skip 0 >>"$rec"
     else
         _KBL_INDEX_QUEUE+=("$tree"$'\t')
     fi
-    [[ $synced -eq 1 && $booted -eq 0 ]]
+    [[ $synced -eq 1 ]]
+}
+
+_update_at() { # _update_at TREE: the commit its source is at
+    local src
+    src="$(kbl_tree_src "$1")" || return 1
+    _src_head "$src" | cut -c1-12
+}
+
+# Queue the indexes that a tree with a current build lacks.
+_update_stale() { # _update_stale TREE RECORD NOTAGS [TAGS-OPTION...]
+    local tree="$1" rec="$2" notags="$3" name at p
+    local -a stale=()
+    shift 3
+    name="$(kbl_tree_label "$tree")"
+    at="$(_update_at "$tree")"
+    if [[ "$notags" == 1 ]]; then
+        printf '%s\t%s\t%s\t%s\n' "$name" tags skip 0 >>"$rec"
+        say "current      built at $at, the newest commit; config and build skipped"
+        return 0
+    fi
+    for p in tags clangd kmx; do
+        if [[ $# -gt 0 ]] || ! _part_current "$tree" "$p"; then stale+=("$p"); fi
+    done
+    if [[ ${#stale[@]} -eq 0 ]]; then
+        printf '%s\t%s\t%s\t%s\n' "$name" tags same 0 >>"$rec"
+        say "current      built and indexed at $at, the newest commit; skipped"
+        return 0
+    fi
+    say "current      built at $at, the newest commit; config and build skipped, redoing ${stale[*]}"
+    _KBL_INDEX_QUEUE+=("$tree"$'\t'"${stale[*]}")
 }
 
 # Every build boots once on each machine the tree's guests were scanned on,
@@ -209,6 +272,55 @@ _update_drivers() { # _update_drivers TREE
     return 1
 }
 
+_update_boot_one() { # _update_boot_one ENTRY DIR
+    local t0=$SECONDS rc
+    : >"$2/boot.notes"
+    (
+        _KBL_NOTES="$2/boot.notes"
+        _drv_check "${1%%$'\t'*}"
+    ) >"$2/boot.log" 2>&1
+    rc=$?
+    printf '%s %s\n' "$rc" "$((SECONDS - t0))" >"$2/boot.rc"
+}
+
+# Boot the trees that wait for it, several at once.  A scan builds, so a tree that needs
+# one waits until the others are done.  One that failed beside others is tried again alone.
+_update_boots() { # _update_boots RECORD NOTAGS [TAGS-OPTION...]
+    local rec="$1" notags="$2" entry tree name rc=0 width
+    local -a together=() alone=()
+    shift 2
+    for entry in "${_KBL_BOOT_QUEUE[@]+"${_KBL_BOOT_QUEUE[@]}"}"; do
+        if (_drv_scanned "${entry%%$'\t'*}") 2>/dev/null; then together+=("$entry"); else alone+=("$entry"); fi
+    done
+    if ((${#together[@]} == 1)); then
+        alone=("${together[@]}" "${alone[@]+"${alone[@]}"}")
+        together=()
+    fi
+    if ((${#together[@]} > 0)); then
+        width="$(_update_width "${#together[@]}")"
+        head1 "== boots"
+        say "booting      ${#together[@]} tree(s), up to $width at a time"
+        _update_pool "$rec" boot "$width" _update_boot_one "${together[@]}"
+    fi
+    for entry in "${together[@]+"${together[@]}"}"; do
+        tree="${entry%%$'\t'*}"
+        [[ "$(cat "$(dirname "$rec")/$(kbl_tree_id "$tree")/boot.rc" 2>/dev/null)" == "0 "* ]] || alone+=("$entry")
+    done
+    for entry in "${alone[@]+"${alone[@]}"}"; do
+        tree="${entry%%$'\t'*}"
+        name="$(kbl_tree_label "$tree")"
+        head1 "== $name"
+        _update_stage "$rec" "$name" boot _update_drivers "$tree" || rc=1
+    done
+    for entry in "${_KBL_BOOT_QUEUE[@]+"${_KBL_BOOT_QUEUE[@]}"}"; do
+        [[ "$entry" == *$'\t'current ]] || continue
+        tree="${entry%%$'\t'*}"
+        head1 "== $(kbl_tree_label "$tree")"
+        _update_stale "$tree" "$rec" "$notags" "$@"
+    done
+    return $rc
+}
+
 _update_index_one() { # _update_index_one TREE DIR JOBS PARTS [TAGS-OPTION...]
     local tree="$1" d="$2" jobs="$3" parts="$4" t0=$SECONDS rc
     shift 4
@@ -221,54 +333,24 @@ _update_index_one() { # _update_index_one TREE DIR JOBS PARTS [TAGS-OPTION...]
     printf '%s %s\n' "$rc" "$((SECONDS - t0))" >"$d/tags.rc"
 }
 
-# Up to half the cores' worth of trees index at once, on a share of the cores each
-# that still leaves none idle while another tree is in a stretch of its own that
-# uses one.  Another starts only with memory to begin on; each stage then sizes
-# itself to what is free.  Each tree's log is shown whole when it ends.
+# Several trees index at once, on a share of the cores each that still leaves none
+# idle while another tree is in a stretch of its own that uses one.  Each stage
+# sizes itself to the memory that is free.
 _update_index() { # _update_index RECORD [TAGS-OPTION...]
-    local rec="$1" tmp entry tree parts t rc=0 width cpus
+    local rec="$1" width cpus jobs
     shift
+    local -a options=("$@")
     [[ ${#_KBL_INDEX_QUEUE[@]} -gt 0 ]] || return 0
-    tmp="$(dirname "$rec")"
     cpus="$(nproc)"
-    width=$((cpus / 2))
-    ((width > ${#_KBL_INDEX_QUEUE[@]})) && width=${#_KBL_INDEX_QUEUE[@]}
-    ((width < 1)) && width=1
-    local jobs=$((cpus * 2 / width))
+    width="$(_update_width "${#_KBL_INDEX_QUEUE[@]}")"
+    jobs=$((cpus * 2 / width))
     ((jobs > cpus)) && jobs=$cpus
     head1 "== indexes"
     say "indexing     ${#_KBL_INDEX_QUEUE[@]} tree(s), up to $width at a time, $jobs job(s) each"
-    local -a active=()
-    _update_index_collect() {
-        local -a still=()
-        local t
-        for t in "${active[@]+"${active[@]}"}"; do
-            if [[ -e "$tmp/$(kbl_tree_id "$t")/tags.rc" ]]; then
-                head1 "== $(kbl_tree_label "$t")"
-                _update_replay "$rec" "$(kbl_tree_label "$t")" tags "$tmp/$(kbl_tree_id "$t")" || rc=1
-            else
-                still+=("$t")
-            fi
-        done
-        active=("${still[@]+"${still[@]}"}")
+    _update_index_entry() { # _update_index_entry ENTRY DIR
+        _update_index_one "${1%%$'\t'*}" "$2" "$jobs" "${1#*$'\t'}" "${options[@]+"${options[@]}"}"
     }
-    for entry in "${_KBL_INDEX_QUEUE[@]}"; do
-        tree="${entry%%$'\t'*}"
-        parts="${entry#*$'\t'}"
-        while ((${#active[@]} >= width)) || { ((${#active[@]} > 0)) \
-            && (($(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo) < KBL_INDEX_ROOM_MB)); }; do
-            wait -n
-            _update_index_collect
-        done
-        rm -f "$tmp/$(kbl_tree_id "$tree")/tags.rc"
-        _update_index_one "$tree" "$tmp/$(kbl_tree_id "$tree")" "$jobs" "$parts" "$@" &
-        active+=("$tree")
-    done
-    while ((${#active[@]} > 0)); do
-        wait -n
-        _update_index_collect
-    done
-    return $rc
+    _update_pool "$rec" tags "$width" _update_index_entry "${_KBL_INDEX_QUEUE[@]}"
 }
 
 _update_warm() { # _update_warm RECORD QUEUE
@@ -462,6 +544,7 @@ cmd_update() {
     : >"$rec"
     _KBL_WARM_QUEUE="$tmp/warm.queue"
     : >"$_KBL_WARM_QUEUE"
+    _KBL_BOOT_QUEUE=()
     _KBL_INDEX_QUEUE=()
     _update_firmware "$rec" "${trees[@]}" || rc=1
     for t in "${trees[@]}"; do
@@ -476,6 +559,7 @@ cmd_update() {
     for t in "${later[@]+"${later[@]}"}"; do
         _update_one "$t" "$rec" "$notags" "$tmp/$(kbl_tree_id "$t")" "" "${tagsopt[@]+"${tagsopt[@]}"}" || rc=1
     done
+    _update_boots "$rec" "$notags" "${tagsopt[@]+"${tagsopt[@]}"}" || rc=1
     _update_index "$rec" "${tagsopt[@]+"${tagsopt[@]}"}" || rc=1
     _update_warm "$rec" "$_KBL_WARM_QUEUE"
     _update_dt "$rec" "${trees[@]}" || rc=1

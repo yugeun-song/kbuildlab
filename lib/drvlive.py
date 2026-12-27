@@ -25,7 +25,7 @@ sys.path.insert(0, here)
 PAGE = 4096
 TRIES = 20
 PAUSE = 0.05
-HALT_GRACE = 15
+HALT_GRACE = 3
 HALTED = re.compile(r"reboot: (?:Power down|System halted)")
 BOUND = (
     "for d in /sys/bus/*/devices/*; do l=$(readlink $d/driver 2>/dev/null) || continue; "

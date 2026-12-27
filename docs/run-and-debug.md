@@ -486,7 +486,8 @@ version.
 
 `kbuildlab update` boots every build not yet verified (including builds made by
 `kbuildlab build`) on every scanned machine and compares bound drivers against
-the scan record:
+the scan record. Several trees boot at once after the last build; one that fails
+beside others is booted again alone:
 
 - If a device lost its driver, the new kernel needs a driver the earlier scan
   did not record. `update` rescans with every driver built and trims anew.
