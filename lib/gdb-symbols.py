@@ -4,7 +4,7 @@
 
 The assembler keeps its local labels (.L*) in a riscv64 object, because the
 linker still moves code there.  With -g3 debug information they are nearly all of
-the symbol table, 60 million entries, and gdb reads every entry.  gdb also reads
+the symbol table, 24 million entries, and gdb reads every entry.  gdb also reads
 all macros of a compilation unit with the unit's first symbol, over 1 GB for one
 file.  The copy leaves out both.  Addresses, types, variables, lines and the build
 ID are the same.

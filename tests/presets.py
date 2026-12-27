@@ -120,6 +120,65 @@ class Presets(unittest.TestCase):
                 self.assertIn(report, r.stdout)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_riscv64_objects_drop_relaxation_only_where_the_link_does(self):
+        makefile = self.root / "arch/riscv/Makefile"
+        makefile.parent.mkdir()
+        (self.root / "Makefile").write_text("KBUILD_CFLAGS += -fno-PIE\n")
+        script = (
+            'source "$1/lib/common.sh"; source "$1/lib/build.sh"; root="$2"; own="$3"; '
+            'kbl_tree_src() { echo "$root"; }; kbl_tree_get() { [[ "$2" != KCFLAGS ]] || echo "$own"; }; '
+            '_cc_args tree "$4" "$5"'
+        )
+        ftrace, unrelaxed, relaxed = (
+            "CONFIG_DYNAMIC_FTRACE=y\n",
+            "\tLDFLAGS_vmlinux += --no-relax\n",
+            "LDFLAGS_vmlinux :=\n",
+        )
+        for arch, config, link, own, llvm, flags in (
+            ("riscv64", ftrace, unrelaxed, "", "", "-mno-relax"),
+            ("riscv64", ftrace, unrelaxed, "", "1", "-mno-relax"),
+            ("riscv64", ftrace, unrelaxed, "-gdwarf-4", "", "-gdwarf-4 -mno-relax"),
+            ("riscv64", ftrace, unrelaxed, "-mrelax", "", "-mrelax"),
+            ("riscv64", ftrace, relaxed, "", "", None),
+            ("riscv64", "", unrelaxed, "", "", None),
+            ("arm64", ftrace, unrelaxed, "", "", None),
+        ):
+            with self.subTest(arch=arch, config=config, link=link, own=own, llvm=llvm):
+                self.config.write_text(config)
+                makefile.write_text(link)
+                r = subprocess.run(
+                    ["bash", "-c", script, "bash", REPO, self.root, own, arch, llvm], capture_output=True, text=True
+                )
+                found = [line for line in r.stdout.splitlines() if line.startswith("KCFLAGS=")]
+                self.assertEqual(found, ["KCFLAGS=" + flags] if flags else [], r.stderr)
+
+    def test_riscv64_links_without_the_labels_no_relocation_names(self):
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/Makefile.vmlinux").write_text("vmlinux.unstripped: ; @echo $(LDFLAGS_vmlinux)\n")
+        (self.root / "Makefile").write_text(
+            "LDFLAGS_vmlinux = --emit-relocs --discard-none\n"
+            "vmlinux: export LDFLAGS_vmlinux := $(LDFLAGS_vmlinux)\n"
+            "vmlinux: ; @$(MAKE) -s -f scripts/Makefile.vmlinux # -fno-PIE\n"
+        )
+        script = (
+            'source "$1/lib/common.sh"; source "$1/lib/build.sh"; root="$2"; '
+            'kbl_tree_src() { echo "$root"; }; kbl_tree_get() { :; }; mapfile -t args < <(_cc_args tree "$3" ""); '
+            'exec make -s -C "$root" "${args[@]}"'
+        )
+        relocs, bfd = "CONFIG_ARCH_VMLINUX_NEEDS_RELOCS=y", "CONFIG_LD_IS_BFD=y"
+        for arch, config, flags in (
+            ("riscv64", (relocs, bfd), "--emit-relocs --discard-none --discard-locals"),
+            ("riscv64", (relocs, "CONFIG_LD_IS_LLD=y"), "--emit-relocs --discard-none"),
+            ("riscv64", (bfd,), "--emit-relocs --discard-none"),
+            ("x86_64", (relocs, bfd), "--emit-relocs --discard-none"),
+        ):
+            with self.subTest(arch=arch, config=config):
+                self.config.write_text("".join(line + "\n" for line in config))
+                r = subprocess.run(
+                    ["bash", "-c", script, "bash", REPO, self.root, arch], capture_output=True, text=True
+                )
+                self.assertEqual(r.stdout.strip(), flags, r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

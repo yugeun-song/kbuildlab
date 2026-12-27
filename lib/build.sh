@@ -215,6 +215,17 @@ _llvm_tools() { # _llvm_tools TREE
 # (-mcmodel=large has no PIC form).  It gets the -fno-PIE later kernels give
 # themselves, which puts back the code generation it was written for.
 #
+# riscv64 needs two more, or the last link steps run a 16 GB host out of memory.
+# Its assembler keeps a local label for every debug string of every object, and a
+# relocatable kernel is linked with --emit-relocs --discard-none, which keeps all
+# of them: 69 million symbols that ld, nm and two objcopy runs at a time hold in
+# memory.  --discard-locals after --discard-none leaves only the labels that a
+# relocation names.  The kernel has --discard-none for an ld.lld that dropped
+# those as well (7c21383f3429), which GNU ld never did.  The second one is for
+# dynamic ftrace, which links the kernel with --no-relax: the relocations that
+# only relaxation uses are dead weight then, and -mno-relax, which the kernel
+# itself gives its modules, leaves them out.  Neither changes an instruction.
+#
 # One make variable is read off the tree the same way.  A kernel whose
 # Kbuild.include escapes '#' in .cmd files as make 4.2 wanted has every command
 # read back cut short by make 4.3 and later, so each build finds every command
@@ -253,6 +264,11 @@ _cc_args() { # _cc_args TREE ARCH LLVM
     if [[ -f "$mk" ]] && ! grep -q -- '-fno-PIE' "$mk" && [[ " $kf " != *" -fno-PIE "* ]]; then
         kf="${kf:+$kf }-fno-PIE"
     fi
+    if [[ "$2" == riscv64 && ! " $kf " =~ [[:space:]]-m(no-)?relax[[:space:]] ]] \
+        && grep -qx 'CONFIG_DYNAMIC_FTRACE=y' "$src/.config" 2>/dev/null \
+        && grep -qE '^[[:space:]]*LDFLAGS_vmlinux.*--no-relax$' "$src/arch/riscv/Makefile" 2>/dev/null; then
+        kf="${kf:+$kf }-mno-relax"
+    fi
     # Each key stands on its own.  HOSTCC_FLAGS in particular must not need GCC= to
     # take effect: a tree can want -fcommon on the image's own compiler without
     # naming a version, and a flag that is read, accepted and then dropped is worse
@@ -281,6 +297,10 @@ _cc_args() { # _cc_args TREE ARCH LLVM
     if grep -qF 'subst \#,\\\#,' "$inc" 2>/dev/null && ! grep -q '^pound' "$inc"; then
         printf '%s\n' 'pound=#' \
             'make-cmd=$(call escsq,$(subst $(pound),$$(pound),$(subst $$,$$$$,$(cmd_$(1)))))'
+    fi
+    if [[ "$2" == riscv64 ]] && grep -qx 'CONFIG_LD_IS_BFD=y' "$src/.config" 2>/dev/null \
+        && grep -qx 'CONFIG_ARCH_VMLINUX_NEEDS_RELOCS=y' "$src/.config" 2>/dev/null; then
+        printf '%s\n' '--eval=vmlinux.unstripped: LDFLAGS_vmlinux += --discard-locals'
     fi
     return 0
 }

@@ -160,8 +160,8 @@ When GDB supports its index cache, `attach` enables it before reading symbols.
 GDB indexes each kernel build the first time and reuses the build ID's index on
 later attaches. The cache uses GDB's standard XDG cache location.
 
-A riscv64 `vmlinux` takes GDB over 6 GB of memory: the assembler keeps its local
-labels there, about 60 million symbols, and GDB reads all macros of a source file
+A riscv64 `vmlinux` takes GDB over 4 GB of memory: the assembler keeps its local
+labels there, about 24 million symbols, and GDB reads all macros of a source file
 with the file's first symbol. `attach` therefore gives GDB a copy without the
 labels and without `.debug_macro` (`lib/gdb-symbols.py`), written to
 `~/.local/share/kbuildlab/trees/<ID>/gdb/` on the first attach after a build.

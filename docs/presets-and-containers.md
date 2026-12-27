@@ -204,6 +204,10 @@ name them.
     since clang rejects the flag);
   - `-fno-PIE` on kernels that never disable PIE (whose arm64 modules otherwise
     fail to build);
+  - `-mno-relax` on riscv64 kernels that link with `--no-relax` (dynamic
+    ftrace), and `--discard-locals` for the final link of relocatable riscv64
+    kernels with GNU ld. The instructions stay the same, but the last link steps
+    no longer hold tens of millions of assembler labels in memory;
   - the `make-cmd` `$(pound)` fix so make-4.2-era kernels build incrementally
     under make 4.3+.
 

@@ -31,7 +31,7 @@ kbuildlab attach [TREE] [options] [-- GDB ARGS]
   --stop WHERE           text (default) | firmware | relocated | start_kernel
   --kernel-scripts      load GDB's kernel Python scripts during RISC-V early attach
   --full-symbols         read a riscv64 vmlinux itself, with its macros and assembler
-                         labels: over 6 GB of memory (default: a copy without them)
+                         labels: over 4 GB of memory (default: a copy without them)
   --port|-p N            attach by gdb port; the tree is recovered from the
                          guest's own run state, so TREE may be omitted
   --list|-l              list live guests and exit; never prompts
@@ -291,7 +291,7 @@ else
     gdb="$(kbl_gdb "$arch")" || exit 1
 fi
 
-# A riscv64 vmlinux takes gdb over 6 GB, so gdb gets a copy without the two parts
+# A riscv64 vmlinux takes gdb over 4 GB, so gdb gets a copy without the two parts
 # that cost it (lib/gdb-symbols.py).  The kernel's gdb scripts are found from the
 # directory of the file gdb loads, so links beside the copy lead to them.
 if [[ "$arch" == riscv64 && $FULL_SYMBOLS -eq 0 ]]; then
@@ -299,7 +299,7 @@ if [[ "$arch" == riscv64 && $FULL_SYMBOLS -eq 0 ]]; then
     say "symbols      $_symdir/vmlinux, without macros and assembler labels (--full-symbols keeps them)"
     _why="$(python3 "$KBL_REPO/lib/gdb-symbols.py" "$vmlinux" "$_symdir/vmlinux" 2>&1)" \
         || die "attach: the copy of vmlinux for gdb could not be written: $_why
-       --full-symbols reads vmlinux itself, which takes over 6 GB of memory"
+       --full-symbols reads vmlinux itself, which takes over 4 GB of memory"
     ln -sfn "$src/scripts" "$_symdir/scripts" && ln -sfn "$src/vmlinux-gdb.py" "$_symdir/vmlinux-gdb.py" \
         || die "attach: the links to the kernel's gdb scripts could not be made in $_symdir"
     vmlinux="$_symdir/vmlinux"
