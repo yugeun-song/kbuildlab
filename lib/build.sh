@@ -592,6 +592,14 @@ _kmake_logged() { # _kmake_logged TREE LOG MAKE-ARG...
     return "${PIPESTATUS[0]}"
 }
 
+# A step that was killed ran out of memory.  That says nothing against what is
+# built already, and building everything again would end in the same place.
+_die_if_killed() { # _die_if_killed LOG NAME
+    ! grep -qaE '\] Error 137$|: Killed( signal terminated program |$)' "$1" \
+        || die "a step of the build of $2 was killed (above), which is what the kernel does when memory
+       runs out.  What is built is kept: free some memory, then build $2 again"
+}
+
 # The middle of the ladder: what the failed build names for as long as that makes
 # progress, then what lies beside it.  A set discarded before did not help.
 _build_retry_failed() { # _build_retry_failed TREE JOBS LOG
@@ -746,11 +754,13 @@ cmd_build() {
         [[ $moved -eq 1 && $wiped -eq 0 && ${#mkargs[@]} -eq 0 ]] && keep_going=(-k)
         if ! _kmake_logged "$tree" "$log" "${keep_going[@]+"${keep_going[@]}"}" -j"$jobs" "${mkargs[@]+"${mkargs[@]}"}"; then
             [[ ${#mkargs[@]} -eq 0 ]] || die "build failed"
+            _die_if_killed "$log" "$name"
             [[ $wiped -eq 0 ]] || die "the build of $name from scratch failed (above)"
             [[ $moved -eq 1 ]] || die "build failed (above); $name is still at the commit of its last good build,
        so the cause is in what changed since and the build is kept (kbuildlab build $name --fresh wipes it)"
             warn "the incremental build of $name failed (above) and $why"
             if ! _build_retry_failed "$tree" "$jobs" "$log"; then
+                _die_if_killed "$log" "$name"
                 warn "discarding what failed did not help; wiping the build of $name and building it from scratch"
                 _wipe_build "$tree" || die "the wipe of $name failed (above)"
                 wiped=1

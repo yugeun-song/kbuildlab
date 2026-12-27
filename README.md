@@ -105,7 +105,7 @@ All stages work incrementally first and discard only what no longer fits:
 | Condition | What kbuildlab discards |
 | --- | --- |
 | Build succeeded | Stale objects and modules no longer built (disabled symbols or dropped files). Requires a thin `vmlinux.a`; older trees keep them. |
-| Incremental build failed after source moved since last good build | Generated files named by the error while progress continues, then recorded outputs in failing directories, then `make mrproper` (`.config` and indexes kept). Tracked files are never touched. Failures at the last good commit fail immediately. |
+| Incremental build failed after source moved since last good build | Generated files named by the error while progress continues, then recorded outputs in failing directories, then `make mrproper` (`.config` and indexes kept). Tracked files are never touched. Failures at the last good commit, and steps killed because memory ran out, fail immediately and discard nothing. |
 | Compiler or architecture changed | The whole build, because kbuild does not track them. |
 | Build image changed | All indexes for that tree. |
 | `cscope` or `gtags` failed | That index (retried once), then the whole preprocessed view. |

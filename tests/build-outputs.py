@@ -125,6 +125,30 @@ with tempfile.TemporaryDirectory() as k:
     log = "make[3]: *** [scripts/Makefile.build:287: a/bad.o] Error 1\n"
     check("no git, nothing given up", bo.failed_outputs(k, log), [])
 
+with tempfile.TemporaryDirectory() as k:
+    put(k, ".config")
+    script = "; ".join(
+        ['source "$KBL_REPO/lib/common.sh"', 'source "$KBL_REPO/lib/build.sh"']
+        + ["%s() { echo %s; }" % (name, k) for name in ("kbl_tree", "kbl_tree_src", "kbl_tree_ksrc", "kbl_tree_data")]
+        + [
+            "%s() { :; }" % name
+            for name in ("_unkeep", "_config_policy", "_llvm_tools", "_build_inputs", "_kmake_args")
+        ]
+        + ["kbl_tree_arch() { echo arm64; }", "kbl_tree_label() { echo t; }", "_build_identity() { :; }"]
+        + ["_kbl_jobs() { echo 1; }", '_kmake() { echo "$FAILURE"; return 2; }', "_wipe_build() { echo wiped; }"]
+        + ["cmd_build t"]
+    )
+    for failure, wiped in (
+        ("make[2]: *** [scripts/Makefile.vmlinux:97: vmlinux] Error 137", False),
+        ("gcc: fatal error: Killed signal terminated program cc1", False),
+        ("clang: error: unable to execute command: Killed", False),
+        ("make[3]: *** [scripts/Makefile.build:287: a/bad.o] Error 1", True),
+    ):
+        env = dict(os.environ, KBL_REPO=os.path.dirname(here), FAILURE=failure)
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+        got = (r.returncode, "wiped" in r.stdout.split(), "memory" in r.stderr)
+        check(f"a build that ends with {failure!r}", got, (1, wiped, not wiped))
+
 print(
     "build-outputs: stale outputs and what a failure names are told apart"
     if not failed
