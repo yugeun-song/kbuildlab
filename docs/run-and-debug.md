@@ -183,14 +183,13 @@ kernel out, because they take over 9 GB there; `--kernel-scripts` loads them.
 
 A typedef that you type at a stop in assembler code, such as the kernel's first
 instruction, starts the same search: `print (u64)1` took 86 seconds and 7.5 GB
-there. Write `unsigned long` instead. At a stop in C code the source file has the
-common typedefs, and such an expression costs nothing.
+there. gdbtools defines the kernel's integer typedefs as macros at such a stop
+(`GDBTOOLS_ASM_TYPEDEFS`), and the expression costs nothing. In GDB without
+gdbtools, write `unsigned long` instead.
 
 When the run record shows that KASLR is off, a RISC-V attach skips automatic
 slide detection and the internal MMU-crossing breakpoint. Session overrides in
-the environment or `tree.conf` still apply. With KASLR on, GDB can spend time
-resolving `kernel_map` from full debug information at the MMU crossing, before
-the first C breakpoint.
+the environment or `tree.conf` still apply.
 
 QEMU TCG supports hardware watchpoints in system emulation. Use a small,
 addressable object such as `watch -location system_state` and check that GDB

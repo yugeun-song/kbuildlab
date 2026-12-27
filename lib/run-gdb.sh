@@ -347,11 +347,12 @@ done < <(kbl_tree_keys "$tree" | grep -E '^GDBTOOLS_[A-Z0-9_]*$')
 # What an attached session does beyond arming it.  gdbtools does none of this
 # unless told, so the session that `attach` has always opened is stated here:
 # the memory guard, pwndbg's guards, the three context panels, the quiet page
-# scan, the arm64 disassembly guard, shadow symbols, and plain breakpoints
-# given their physical twins.  The environment and tree.conf win,
-# and an empty value there (GDBTOOLS_PANELS=) turns that behaviour off.
+# scan, the arm64 disassembly guard, shadow symbols, plain breakpoints given
+# their physical twins, and the kernel's typedefs where no C code is selected.
+# The environment and tree.conf win, and an empty value there (GDBTOOLS_PANELS=)
+# turns that behaviour off.
 for _kv in SAFEMEM=auto PWNDBG_GUARDS=1 "PANELS=kgdb flow msysreg" EXPLORE_PAGES=off \
-    SAFERENDER=auto SHADOW=1 ADOPT=1; do
+    SAFERENDER=auto SHADOW=1 ADOPT=1 ASM_TYPEDEFS=1; do
     _k="GDBTOOLS_${_kv%%=*}"
     [[ -n "${!_k+x}" ]] || export "$_k=${_kv#*=}"
 done
