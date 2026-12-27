@@ -264,17 +264,11 @@ elif [[ "$_ident" == 1 ]]; then
     say "kernel       identified from vmcoreinfo"
 fi
 
-# drgn reads guest PHYSICAL memory on every architecture it knows; the kernel
-# virtual translation on top of it is per-architecture, and riscv64 has none in
-# drgn 0.3.0.  Measured: prog.read(0x80200000, 8, physical=True) returns the
-# Image header while any kernel VA raises FaultError "could not find memory
-# segment", identically under Sv39 and under Sv48/Sv57.  Only worth saying once
-# the guest has been identified; before that the message above is the reason.
+# drgn 0.3.0 has no kernel address translation for riscv64, and a plugin adds it.
+# Unwinding a stack is part of drgn itself, and riscv64 has none there.
 if [[ "$arch" == riscv64 && "$_ident" != 0 ]]; then
-    warn "drgn: $(drgn --version 2>/dev/null | head -1) translates no riscv64 kernel virtual
-       address, so reads through symbols raise FaultError even though the guest is
-       identified and physical reads work.  Use prog.read(PA, N, physical=True),
-       or 'kbuildlab attach' for this tree."
+    export DRGN_PLUGINS="${DRGN_PLUGINS:+$DRGN_PLUGINS,}kbuildlab-riscv64=$KBL_REPO/lib/drgn-riscv64.py"
+    say "riscv64      no stack traces: $(drgn --version 2>/dev/null | awk 'NR == 1 {print $1, $2}') cannot unwind a stack there; 'kbuildlab attach' can"
 fi
 
 declare -a ARGS=(--qemu "$addr")

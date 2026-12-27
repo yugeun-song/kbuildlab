@@ -171,7 +171,8 @@ lib/run-gdb.sh            attach for gdb and LLDB (lib/pwndbg-lldb-attach.py dri
                           lib/gdb-symbols.py writes the riscv64 symbols gdb reads;
                           lib/gdb-kernel-scripts.py loads the kernel's lx-* commands;
                           lib/gdb-module-symbols.py follows the modules the guest loads)
-lib/run-drgn.sh           drgn launcher (lib/qmp.py talks QMP)
+lib/run-drgn.sh           drgn launcher (lib/qmp.py talks QMP;
+                          lib/drgn-riscv64.py translates riscv64 addresses)
 lib/resume.sh             resume paused guests over QMP
 lib/cli.py                command option definitions for --help and Tab completion
 lib/index/                shell drivers and Python analyzers for source indexes and build outputs

@@ -306,11 +306,12 @@ kbuildlab drgn 2349 -- scripts/drgn/ops.py shmem_ops
 `--grep RE` searches for tables and `--limit N` caps the output. A `NULL` slot
 is printed explicitly because in the kernel `NULL` is a deliberate choice.
 
-**riscv64 is drgn's exception, not kbuildlab's.** As of drgn 0.3.0, drgn
-identifies the guest and performs physical reads, but every kernel virtual
-address raises `FaultError: could not find memory segment` (under Sv39, Sv48,
-and Sv57 alike). `kbuildlab drgn` warns before handing over; x86_64 and arm64
-read symbols normally.
+**riscv64 has no stack traces in drgn.** drgn 0.3.0 has neither a stack unwinder
+nor an address translation for riscv64 kernels. `kbuildlab drgn` adds the
+translation with a drgn plugin (`lib/drgn-riscv64.py`), which walks the kernel's
+page tables under Sv39, Sv48 and Sv57, so symbols, tasks and the kernel log read
+as on x86_64 and arm64. The plugin needs Linux 6.5 or newer. For a stack trace
+use `kbuildlab attach`.
 
 ## gdb and drgn together
 
