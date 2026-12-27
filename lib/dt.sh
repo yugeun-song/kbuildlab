@@ -106,7 +106,7 @@ _dt_inputs() {
         ub="$( (
             kbl_tree_firmware "$_dt_tree"
             printf '%s\n' "$_fw_image"
-        ))" || return 1
+        ) )" || return 1
         printf 'firmware %s %s\n' "$ub" "$(stat -L -c '%s %Y' "$ub" 2>/dev/null)"
     fi
     printf 'launcher %s\n' "$(sha1sum <"$KBL_REPO/lib/run-qemu.sh" | cut -c1-40)"
@@ -546,8 +546,8 @@ _dt_edit() {
     before="$(sha256sum <"$src")"
     # shellcheck disable=SC2086
     $ed "$src" || die "dt edit: the editor failed; nothing was built"
-    if [[ "$before" == "$(sha256sum <"$src")" && -f "$_dt_dir/attached" && -f "$_dt_dir/custom.dtb" &&
-    "$(sed -n 's/^source //p' "$_dt_dir/custom.id" 2>/dev/null)" == "$(sha256sum <"$src" | cut -c1-64)" ]]; then
+    if [[ "$before" == "$(sha256sum <"$src")" && -f "$_dt_dir/attached" && -f "$_dt_dir/custom.dtb"
+        && "$(sed -n 's/^source //p' "$_dt_dir/custom.id" 2>/dev/null)" == "$(sha256sum <"$src" | cut -c1-64)" ]]; then
         say "unchanged    $src; $label still boots on $_dt_dir/custom.dtb"
         return 0
     fi

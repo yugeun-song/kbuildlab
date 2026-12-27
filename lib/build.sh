@@ -120,7 +120,7 @@ _cross() {
         x86_64) echo "" ;;
     esac
 }
-_karch() { case "$1" in arm64 | aarch64) echo arm64 ;; riscv64) echo riscv ;; x86_64) echo x86_64 ;; esac }
+_karch() { case "$1" in arm64 | aarch64) echo arm64 ;; riscv64) echo riscv ;; x86_64) echo x86_64 ;; esac; }
 
 # Which image, and which compiler inside it, a tree builds with.
 #
@@ -754,8 +754,8 @@ cmd_build() {
         mkdir -p "$(kbl_tree_data "$tree")" || die "cannot write $(kbl_tree_data "$tree")"
         if [[ ${#mkargs[@]} -eq 0 ]]; then
             identity="$(_build_identity "$tree")"
-            if [[ $fresh -eq 0 && -f "$src/vmlinux" && -n "$identity" && -s "$(_built_with "$tree")" &&
-            "$identity" != "$(cat "$(_built_with "$tree")")" ]]; then
+            if [[ $fresh -eq 0 && -f "$src/vmlinux" && -n "$identity" && -s "$(_built_with "$tree")"
+                && "$identity" != "$(cat "$(_built_with "$tree")")" ]]; then
                 say "discarding   the build of $name: its compiler or architecture changed, which kbuild does not track"
                 fresh=1
             fi
@@ -866,8 +866,8 @@ _stage_modules() { # _stage_modules TREE
         rm -f "$out" "$rec"
         return 0
     fi
-    [[ -f "$out" && ! "$src/modules.order" -nt "$out" && ! "${BASH_SOURCE[0]}" -nt "$out" && "$(cat "$rec" 2>/dev/null)" == "$exts" &&
-    -z "$(find "$src" ${_KBL_EXT[@]+"${_KBL_EXT[@]}"} -name '*.ko' -newer "$out" -print -quit)" ]] \
+    [[ -f "$out" && ! "$src/modules.order" -nt "$out" && ! "${BASH_SOURCE[0]}" -nt "$out" && "$(cat "$rec" 2>/dev/null)" == "$exts"
+        && -z "$(find "$src" ${_KBL_EXT[@]+"${_KBL_EXT[@]}"} -name '*.ko' -newer "$out" -print -quit)" ]] \
         && return 0
     stage="$(kbl_tree_data "$tree")/.modules-stage"
     local _KBL_ACTIVE_IMAGE _KBL_ACTIVE_TREE="$tree"

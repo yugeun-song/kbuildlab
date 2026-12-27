@@ -692,8 +692,8 @@ USAGE
     _mfw=""
     _marc="$(kbl_tree_data "$tree")/modules.cpio.gz"
     if [[ (-n "$INITRD" || "$ROOT" == disk) && $MODULES -eq 1 && -f "$_marc" ]]; then
-        if [[ "$src/modules.order" -nt "$_marc" ||
-            -n "$(find "$src" -name '*.ko' -newer "$_marc" -print -quit 2>/dev/null)" ]]; then
+        if [[ "$src/modules.order" -nt "$_marc"
+            || -n "$(find "$src" -name '*.ko' -newer "$_marc" -print -quit 2>/dev/null)" ]]; then
             warn "$_marc is older than the build's modules; booting without them
        (kbuildlab build $(kbl_tree_label "$tree") stages them again)"
         elif [[ "$ROOT" == disk ]]; then

@@ -229,7 +229,7 @@ _fw_trees() { # _fw_trees ALL WORD...: sets _fw_list
         key="$( (
             kbl_tree_firmware "$t"
             printf '%s\n' "$_fw_build"
-        ))" || exit 1
+        ) )" || exit 1
         [[ -n "${seen[$key]+x}" ]] && continue
         seen["$key"]=1
         _fw_list+=("$t")

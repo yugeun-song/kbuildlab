@@ -86,8 +86,8 @@ qmpport="$(kbl_state_get "$_r_sf" KBL_QMP_PORT)"
 [[ -n "$qmpport" ]] || die "resume: the guest on :$PORT was started without a QMP monitor
        (--no-qmp), and the gdbstub cannot be asked to resume it from out here."
 
-[[ "$(kbl_state_get "$_r_sf" KBL_QEMU_PID)" == "$_r_pid" &&
-"$(kbl_proc_starttime "$_r_pid")" == "$_r_start" ]] \
+[[ "$(kbl_state_get "$_r_sf" KBL_QEMU_PID)" == "$_r_pid"
+    && "$(kbl_proc_starttime "$_r_pid")" == "$_r_start" ]] \
     || die "resume: the guest on :$PORT changed or exited during discovery"
 
 dbg="$(kbl_gdb_attached "$PORT" "$_r_pid" "$(kbl_qemu_gdb_bind "$_r_pid")")"

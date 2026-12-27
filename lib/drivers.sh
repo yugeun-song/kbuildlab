@@ -11,7 +11,7 @@ _drv_mode() { # _drv_mode TREE: its DRIVERS (guest unless stated) in _KBL_DRV_MO
 
 _drv_work() { printf '%s\n' "$(kbl_tree_data "$1")/drivers"; }
 _drv_record() { printf '%s\n' "${KBL_LAB}/trees/$(kbl_tree_id "$1")/drivers"; }
-_drv_srcarch() { case "$1" in x86_64) echo x86 ;; riscv64) echo riscv ;; *) echo "$1" ;; esac }
+_drv_srcarch() { case "$1" in x86_64) echo x86 ;; riscv64) echo riscv ;; *) echo "$1" ;; esac; }
 
 _drv_boards() { # _drv_boards TREE: the boards whose KCONFIG its .config carries
     local tree="$1" arch src b s ok config="${2:-}"
