@@ -1660,16 +1660,18 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
         CMD[_i + 1]="$_d"
     done
 
-    _dumpdtb() { # _dumpdtb OUT [OPTION-LEFT-OUT]
-        local out="$1" skip="${2:-}" i
+    # Without DTB, qemu gets the device tree of this run.  An empty DTB means none.
+    _dumpdtb() { # _dumpdtb OUT [DTB]
+        local out="$1" i
         local -a c=()
         for ((i = 0; i < ${#CMD[@]}; i++)); do
-            if [[ -n "$skip" && "${CMD[i]}" == "$skip" ]]; then
+            if [[ $# -gt 1 && "${CMD[i]}" == -dtb ]]; then
                 i=$((i + 1))
                 continue
             fi
             c+=("${CMD[i]}")
         done
+        [[ -z "${2:-}" ]] || c+=(-dtb "$2")
         rm -f "$out" "$out.err"
         "${c[@]}" -machine "dumpdtb=${out//,/,,}" </dev/null >/dev/null 2>"$out.err" && [[ -s "$out" ]]
     }
@@ -1701,7 +1703,11 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     elif [[ -n "$_dtb" ]]; then
         _dtl="$(kbl_tree_label "$tree")"
         _dtmp="$(mktemp -p "$_work")" || die "cannot write $_statedir"
-        _dumpdtb "$_dtmp" "$([[ "$BOOT" == direct ]] && echo -dtb)" \
+        # The machine's own tree, which $_dtb is held against.  A board's is the one that
+        # the run would hand on without $_dtb.
+        _instead=()
+        [[ "$BOOT" != direct ]] || _instead=("$_bdthand")
+        _dumpdtb "$_dtmp" ${_instead[@]+"${_instead[@]}"} \
             || die "qemu does not start with this run's command line: $(cat "$_dtmp.err" 2>/dev/null)"
         if [[ "$BOOT" == uboot && -n "$BIOS" ]]; then
             kbl_tree_firmware "$tree"
