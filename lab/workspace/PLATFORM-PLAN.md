@@ -1,7 +1,7 @@
-# Platform realism rework (started 2026-10-19) -- context to resume from
+# Platform realism rework (2026-10-19 to 2026-10-20)
 
-Read this first when resuming. The user may be cut off by the weekly plan limit;
-everything needed to continue is here or in `logs/platform-2026-10-19/`.
+Finished on 2026-10-20 and kept as a record. The `logs/` directory that it names was
+deleted on 2026-12-28.
 
 ## The request (user, 2026-10-19, condensed; all of it still applies)
 
