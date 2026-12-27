@@ -483,6 +483,7 @@ def signature(args: list[str]) -> tuple:
 
 
 KEPT_FILE = "kept.json"
+NO_SYSTEM_HEADERS = "-nostdinc"
 
 
 def identity_dir(tree: str) -> str:
@@ -534,7 +535,9 @@ def write_identities(
     read: list[str],
 ) -> tuple[dict[tuple, tuple[str, ...]], dict]:
     """Per flag set, the command-line macros holding the build compiler's answers
-    where clang's differ."""
+    where clang's differ.  A host tool gets none: it reads the C library's headers,
+    which suit themselves to the compiler, and which take types from GCC that clang
+    lacks (_Float32)."""
     d = identity_dir(tree)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
@@ -542,7 +545,7 @@ def write_identities(
     flags: dict[tuple, tuple[str, ...]] = {}
     meta = {"macros": set(), "followed": set(), "kept": set(), "redefined": set()}
     for sig, (bpre, bans) in zip(flag_sets, answers):
-        if bpre is None or bans is None:
+        if bpre is None or bans is None or NO_SYSTEM_HEADERS not in sig:
             continue
         argv = targets.argv(sig)
         cpre, cans = (

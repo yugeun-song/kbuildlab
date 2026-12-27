@@ -113,9 +113,11 @@ references stay inside the tree. Values that `clang` would compute differently
 or fail to parse are passed as `-D` and `-U` flags. Two exceptions read outside
 the tree by design: the build compiler's own headers when explicitly referenced
 (such as v4.6's `stdarg.h` or NEON intrinsics), and host programs, which read
-system headers as built. Jumping to a `CONFIG_` symbol lands on its `#define`
-in `include/generated/autoconf.h`; the `tags` file also contains its Kconfig
-entry.
+system headers as built. Host programs get none of these `-D` and `-U` flags:
+the C library's headers take types such as `_Float32` from a compiler that says
+it is GCC, and `clang` lacks them. Jumping to a `CONFIG_` symbol lands on its
+`#define` in `include/generated/autoconf.h`; the `tags` file also contains its
+Kconfig entry.
 
 `kbuildlab tags` warms the index ahead of time so it is ready before you open
 the editor. Because `clangd` keys its index shards on file contents, a rebuild
