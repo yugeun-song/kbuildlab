@@ -1384,6 +1384,23 @@ def path_regex(*parts: str) -> str:
     return "".join(parts)
 
 
+def path_patterns(prefix: str, dirs: Iterable[str], files: Iterable[str]) -> list[str]:
+    """PathMatch entries for everything under DIRS and for each of FILES, paths
+    relative to the kernel tree that PREFIX matches.
+
+    One short pattern per directory.  clangd tries every pattern on every path it
+    handles, each header that a source includes among them, and lets one thread at
+    a time do so.  A pattern that begins with a directory's name is turned down as
+    soon as the path lacks that name.  One pattern with all the paths in it took
+    3 ms per path, and indexing a kernel kept one core busy instead of all.
+    """
+    names: dict[str, list[str]] = {}
+    for path in files:
+        names.setdefault(os.path.join(os.path.dirname(path), ""), []).append(re.escape(os.path.basename(path)))
+    patterns = [prefix + re.escape(os.path.join(d, "")) + ".*" for d in dirs]
+    return patterns + [f"{prefix}{re.escape(d)}({'|'.join(own)})" for d, own in names.items()]
+
+
 def unparseable_sources(tree: str, entries: list[dict], verbose: bool) -> list[str]:
     """Sources sitting in a built directory that this tree cannot parse.
 
@@ -1578,17 +1595,13 @@ def tree_fragments(
                 f"({len(dead) - len(not_built)} foreign arch, "
                 f"{len(not_built)} non-kernel: {', '.join(sorted(not_built)[:6])})"
             )
-        # Directories match everything under them; individual files match
-        # themselves.  Built separately rather than sharing one suffix, so a
-        # file entry cannot accidentally match a longer path that starts the
-        # same way.
-        pat = "|".join([re.escape(d) + ".*" for d in dead] + [re.escape(s) for s in stray])
         frags.append(
             "\n".join(
                 [
                     f"# {tree}: not built here -- no command line makes this parse correctly",
                     "If:",
-                    f"  PathMatch: {path_regex(prefix, '(', pat, ')')}",
+                    "  PathMatch:",
+                    indent(path_patterns(prefix, dead, stray), "    ").rstrip("\n"),
                     "CompileFlags:",
                     # Suppress silences named diagnostics, but clangd reports the
                     # "too many errors" fatal outside that filter -- it is how the AST
