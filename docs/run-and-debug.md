@@ -157,9 +157,10 @@ missing disk.
 
 ### Breakpoints and watchpoints
 
-When GDB supports its index cache, `attach` enables it before reading symbols.
-GDB indexes each kernel build the first time and reuses the build ID's index on
-later attaches. The cache uses GDB's standard XDG cache location.
+`attach` leaves GDB's index cache off. With an index from the cache, a name that
+GDB cannot find makes it read nearly all debug information of the kernel: on an
+x86_64 v7.3, `ptype task_struct` ran for 82 seconds and took over 9 GB of memory.
+Without the cache it takes 1.2 seconds and under 1 GB, and GDB starts no slower.
 
 A riscv64 `vmlinux` takes GDB over 4 GB of memory: the assembler keeps its local
 labels there, about 24 million symbols, and GDB reads all macros of a source file

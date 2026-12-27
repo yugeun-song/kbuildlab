@@ -548,9 +548,6 @@ fi
 # added to any init file.
 declare -a IEX=("set pagination off" "add-auto-load-safe-path $src" "cd $src"
     "set logging file $PWD/gdb.txt")
-if "$gdb" -nx -batch -ex 'show index-cache enabled' >/dev/null 2>&1; then
-    IEX+=("set index-cache enabled on")
-fi
 if [[ $KERNEL_SCRIPTS -eq 1 ]]; then
     IEX+=("set auto-load python-scripts on")
 elif [[ "$arch" == riscv64 && $BOOTBREAK -eq 1 && -f "$src/vmlinux-gdb.py" ]]; then
