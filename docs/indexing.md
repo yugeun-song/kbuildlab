@@ -121,7 +121,10 @@ Kconfig entry.
 
 `kbuildlab tags` warms the index ahead of time so it is ready before you open
 the editor. Because `clangd` keys its index shards on file contents, a rebuild
-re-indexes only changed files. If database generation fails, `tags` clears the
+re-indexes only changed files. The sources that the build compiles come first,
+then the drivers it leaves out. Some of those have errors under `clangd`, and
+`clangd` 23.1.7 stores a header again with every later source when a source with
+errors was the first to include it. If database generation fails, `tags` clears the
 tree's clangd cache (keeping content-keyed shards) and retries once.
 
 ### Editors

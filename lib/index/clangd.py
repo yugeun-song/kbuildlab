@@ -114,6 +114,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import contextlib
 import dataclasses
 import fcntl
 import functools
@@ -143,6 +144,7 @@ import treeinfo
 
 # An empty XDG variable counts as unset, as it does in lib/common.sh.
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "kbuildlab", "clangd")
+INDEX_DIR = os.path.join(".cache", "clangd", "index")  # where clangd keeps the index of a database, beside it
 USER_CONFIG = os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "clangd", "config.yaml"
 )
@@ -1611,6 +1613,11 @@ def identity_quiet(ident: bool, meta: dict) -> list[str]:
     return quiet
 
 
+def database_setting(where: str) -> str:
+    """The line of a tree's block that names the directory of its database."""
+    return f"CompilationDatabase: {where}"
+
+
 def tree_fragments(
     tree: str,
     entries: list[dict],
@@ -1642,7 +1649,7 @@ def tree_fragments(
         "If:",
         f"  PathMatch: {path_regex(lab, '.*')}",
         "CompileFlags:",
-        f"  CompilationDatabase: {cache_dir(tree)}",
+        f"  {database_setting(cache_dir(tree))}",
         "  Add:",
         indent(add, "    ").rstrip("\n"),
         "Diagnostics:",
@@ -1767,7 +1774,27 @@ def tree_fragments(
     hdr += [f"    - {c}" for c in SELF_REPARSE_DIAGNOSTICS]
     if not header_diagnostics:
         hdr += ["    - '*'"]
+    # The index holds a header from the sources that include it.  Indexing each header on
+    # its own as well doubled the work and added nothing.
+    hdr += ["Index:", "  Background: Skip"]
     frags.append("\n".join(hdr) + "\n")
+    unread = {e["file"] for e in entries if is_header(e["file"])} - set(read)
+    if unread:
+        frags.append(
+            "\n".join(
+                [
+                    f"# {tree}: headers that no source of the build reads are indexed on their own",
+                    "If:",
+                    "  PathMatch:",
+                    indent(path_patterns(prefix, [], sorted(os.path.relpath(h, ksrc) for h in unread)), "    ").rstrip(
+                        "\n"
+                    ),
+                    "Index:",
+                    "  Background: Build",
+                ]
+            )
+            + "\n"
+        )
 
     # clangd has no assembler language, and a .S is C preprocessor text around
     # instructions.  Named C, with the macro the compiler defines for assembler
@@ -1888,9 +1915,9 @@ def available_mb() -> int | None:
 
 
 PREPROCESS_MB = 160  # measured: clang -E on kernel/sched/core.c plus its reader
-WARM_MB = 2900
-WARM_ROOM_MB = 1024
+WARM_THREAD_MB = 250  # measured: 8 threads take 2.0 GB before the index has grown
 WARM_MB_PER_INDEX_MB = 12  # measured: 9.7 to 11.3 times the shards, from 63 to 292 MiB of them
+INDEX_KB_PER_ENTRY = 20  # measured: 12.3 to 19.3 KiB of shards for each entry of the database
 
 
 def auto_jobs(cap: int | None = None, reserve_mb: int = RESERVE_MB, job_mb: int = SESSION_MB) -> int:
@@ -2075,6 +2102,10 @@ class Session:
             self.proc.wait(timeout=10)
         except Exception:
             self.proc.kill()
+        # An unsent answer to clangd has no reader any more.
+        assert self.proc.stdin is not None
+        with contextlib.suppress(OSError):
+            self.proc.stdin.close()
 
 
 _MACRO_ONLY_RE = re.compile(r"^[ \t]*[^ \t\n#]", re.M)
@@ -2242,7 +2273,31 @@ class _Indexing:
     replies: dict[Any, Any] = dataclasses.field(default_factory=dict)
 
 
-def warm_index(tree: str, jobs: int, timeout: float, quiet: bool = False) -> bool:
+@contextlib.contextmanager
+def only_built(tree: str) -> Iterator[dict[str, str]]:
+    """The environment of a clangd that indexes only what the build compiles, into the
+    tree's own index."""
+    config = read_user_config()
+    setting = database_setting(cache_dir(tree)) + "\n"
+    if setting not in config:
+        raise SystemExit(f"{USER_CONFIG} names no database for {tree}: run gen for it first")
+    shards = os.path.join(cache_dir(tree), INDEX_DIR)
+    with tempfile.TemporaryDirectory(prefix="kbl-warm-") as top:
+        database = os.path.join(top, "database")
+        beside = os.path.join(database, INDEX_DIR)
+        os.makedirs(shards, exist_ok=True)
+        os.makedirs(os.path.dirname(beside))
+        os.symlink(shards, beside)
+        write_cdb(tree, [e for e in cdb_entries(tree) if built(e) and not e.get("reference")], database)
+        os.makedirs(os.path.join(top, "clangd"))
+        write_text(
+            os.path.join(top, "clangd", os.path.basename(USER_CONFIG)),
+            config.replace(setting, database_setting(database) + "\n"),
+        )
+        yield dict(os.environ, XDG_CONFIG_HOME=top)
+
+
+def warm_index(tree: str, jobs: int, timeout: float) -> bool:
     """Build clangd's background index now, from the command line.
 
     Without this the index is built by whichever clangd the editor starts, in
@@ -2255,6 +2310,21 @@ def warm_index(tree: str, jobs: int, timeout: float, quiet: bool = False) -> boo
     It is incremental by construction: clangd keys its index shards on each
     file's contents, so a rebuild that changed forty files re-indexes forty
     files.  A tree already warm costs only reading the project back.
+
+    What the build compiles is indexed first.  The rest of the database can have
+    errors, as in a driver that wants a header only its own build generates.
+    When the first source that includes a header has errors, clangd 23.1.7 indexes
+    and stores the header again with every later source.  clangd takes the sources
+    in random order, so an index in one run took up to four times as long.
+    """
+    with only_built(tree) as env:
+        if not run_index(tree, jobs, timeout, env):
+            return False
+    return run_index(tree, jobs, timeout, dict(os.environ))
+
+
+def run_index(tree: str, jobs: int, timeout: float, env: dict[str, str]) -> bool:
+    """Let one clangd index what its configuration shows it of the tree.
 
     Driven through the LSP progress notifications rather than by watching the
     cache directory: clangd says when it starts and when it has nothing left,
@@ -2269,17 +2339,16 @@ def warm_index(tree: str, jobs: int, timeout: float, quiet: bool = False) -> boo
     # clangd finds the database only through the tree's block in the user
     # configuration; without it nothing would ever start.
     if block_markers(tree)[0] not in read_user_config():
-        if not quiet:
-            print(f"    {USER_CONFIG} has no block for {tree} -- run gen first")
+        print(f"    {USER_CONFIG} has no block for {tree} -- run gen first")
         return False
-    seed = next((e["file"] for e in cdb_entries(tree) if not is_header(e["file"]) and os.path.isfile(e["file"])), None)
+    seed = next((e["file"] for e in build_units(tree) if os.path.isfile(e["file"])), None)
     if seed is None:
-        if not quiet:
-            print(f"    no source in {tree}'s database exists to open")
+        print(f"    no source in {tree}'s database exists to open")
         return False
     proc = subprocess.Popen(
         ["clangd", "--background-index", f"-j={jobs}", "--log=error", "--background-index-priority=normal"],
         cwd=root,
+        env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -2365,9 +2434,9 @@ def warm_index(tree: str, jobs: int, timeout: float, quiet: bool = False) -> boo
                 break  # clangd is gone; nothing will finish now
             if last != seen:
                 seen, moved = last, time.time()
-            if not quiet and last and time.time() - last_shown > 15:
+            if last and time.time() - last_shown > 15:
                 last_shown = time.time()
-                _line(f"      indexing {tree}: {last}")
+                print(f"      indexing {tree}: {last}", flush=True)
             time.sleep(0.5)
     finally:
         try:
@@ -2380,7 +2449,7 @@ def warm_index(tree: str, jobs: int, timeout: float, quiet: bool = False) -> boo
 
 
 def index_size(tree: str) -> str:
-    d = os.path.join(cache_dir(tree), ".cache", "clangd", "index")
+    d = os.path.join(cache_dir(tree), INDEX_DIR)
     if not os.path.isdir(d):
         return "none"
     total = 0
@@ -2993,78 +3062,39 @@ def cmd_regions(args) -> int:
     return 1 if differing else 0
 
 
-_LINE_LOCK = threading.Lock()
-
-
-def _line(text: str) -> None:
-    with _LINE_LOCK:
-        sys.stdout.write(text + "\n")
-        sys.stdout.flush()
-
-
-def warm_need_mb(tree: str) -> int:
-    d = os.path.join(cache_dir(tree), ".cache", "clangd", "index")
+def warm_index_mb(tree: str) -> int:
+    """The memory clangd holds the tree's index in once it is whole."""
     try:
-        with os.scandir(d) as entries:
-            shards = sum(e.stat().st_size for e in entries) // (1 << 20)
+        with os.scandir(os.path.join(cache_dir(tree), INDEX_DIR)) as entries:
+            shards = sum(e.stat().st_size for e in entries)
     except OSError:
         shards = 0
-    return shards * WARM_MB_PER_INDEX_MB if shards else WARM_MB
+    expected = len(cdb_entries(tree)) * INDEX_KB_PER_ENTRY * 1024
+    return max(shards, expected) * WARM_MB_PER_INDEX_MB // (1 << 20)
 
 
 def cmd_warm(args) -> int:
-    cpus = os.cpu_count() or 2
+    """Warm one tree after another.
+
+    One clangd with a thread for each core fills an index more than twice as fast as
+    several clangds that share the cores.  A current index is read back in seconds."""
     rc = 0
-    ready = []
     for tree in args.trees:
         if not os.path.isfile(os.path.join(cache_dir(tree), "compile_commands.json")):
-            _line(f"[{tree}] no database yet -- run gen first")
+            print(f"[{tree}] no database yet -- run gen first")
             rc = 1
             continue
-        ready.append(tree)
-    if not ready:
-        return rc
-    # A session reads its index back on about one core, so memory alone decides how
-    # many run.  The largest go first, or the end is one tree on an idle machine.
-    needs = {tree: warm_need_mb(tree) for tree in ready}
-    ready.sort(key=needs.__getitem__, reverse=True)
-    total = args.jobs or cpus
-    width = max(1, min(len(ready), total))
-    jobs = min(total, max(2, total // width))
-    if len(ready) > 1:
-        _line(f"warming {len(ready)} clangd indexes, up to {width} at a time, {jobs} thread(s) each")
-    room = threading.Condition()
-    running: dict[str, int] = {}
-
-    def one(tree: str) -> bool:
-        # Reading a warm index back takes one or two cores and most of its memory
-        # late, so a session starts while memory is free for it and for what those
-        # already running have yet to take.
-        need = needs[tree]
-        with room:
-            while running and (available_mb() or 0) < sum(running.values()) + need + WARM_ROOM_MB:
-                room.wait(timeout=5)
-            running[tree] = need
-        _line(f"[{tree}] warming clangd's index ({jobs} threads), currently {index_size(tree)}")
+        jobs = auto_jobs(args.jobs or None, RESERVE_MB + warm_index_mb(tree), WARM_THREAD_MB)
+        print(f"[{tree}] warming clangd's index ({jobs} threads), currently {index_size(tree)}", flush=True)
         started = time.time()
-        try:
-            ok = warm_index(tree, jobs, args.timeout)
-        finally:
-            with room:
-                del running[tree]
-                room.notify_all()
+        ok = warm_index(tree, jobs, args.timeout)
         took = time.time() - started
-        lead = "    " if len(ready) == 1 else f"[{tree}] "
-        _line(f"{lead}{'done' if ok else 'not finished'} in {took:.0f}s -- now {index_size(tree)}")
+        print(f"[{tree}] {'done' if ok else 'not finished'} in {took:.0f}s -- now {index_size(tree)}", flush=True)
         if args.results:
-            with _LINE_LOCK, open(args.results, "a", encoding="utf-8") as f:
+            with open(args.results, "a", encoding="utf-8") as f:
                 f.write(f"{tree}\t{'ok' if ok else 'fail'}\t{took:.0f}\n")
-        return ok
-
-    with cf.ThreadPoolExecutor(width) as ex:
-        for ok in ex.map(one, ready):
-            if not ok:
-                rc = 1
+        if not ok:
+            rc = 1
     return rc
 
 

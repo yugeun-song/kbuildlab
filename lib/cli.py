@@ -299,8 +299,8 @@ COMMANDS = [
             "Trees are fetched in the background at the start; a failed fetch is retried after "
             "the others, then the tree is built as checked out. A tree built and indexed at its "
             "newest commit, with nothing changed since, is skipped (= in the table); a new "
-            "clangd or kmx redoes only its index. clangd indexes are warmed last, several at "
-            "once.",
+            "clangd or kmx redoes only its index. clangd indexes are warmed last, one after "
+            "another.",
         ],
         opts=[
             Opt("--all", "every registered tree"),
