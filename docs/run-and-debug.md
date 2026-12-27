@@ -226,10 +226,14 @@ Place such a breakpoint at a less frequently executed location if possible.
   or a memory backend) arrange the RAM, it takes the longer way.
 
 Under `run --kvm`, QEMU writes a software breakpoint into the guest's memory, so
-GDB cannot set one in the kernel before the kernel has mapped itself. Until then
-use `hbreak`, at most four at a time, for example `hbreak start_kernel`. Modules
-are followed from the first prompt after that. A breakpoint in a function that
-runs all the time, such as `ksys_read`, takes about 0.15 seconds per hit there.
+one in the kernel's code can only be there once the kernel has mapped itself.
+gdbtools keeps `break`, `tbreak` and `dprintf` off until then, and puts them in
+without a stop. That takes one of the CPU's four debug registers, which `hbreak`
+and `watch` use as well. In GDB without gdbtools, use `hbreak` until the kernel
+has mapped itself, for example `hbreak start_kernel`; modules are followed from
+the first prompt after that. A breakpoint in a function that runs all the time,
+such as `ksys_read`, takes about 8 milliseconds per hit under KVM, and less than
+1 without it.
 
 ## Several guests of one tree
 

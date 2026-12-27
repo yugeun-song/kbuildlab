@@ -146,8 +146,12 @@ gdb.events.connection_removed.connect(lambda _event: under_kvm.cache_clear())  #
 
 def can_follow():
     """Whether gdb can set a breakpoint in the kernel's code.  Under KVM it cannot before the
-    kernel has mapped that code, because QEMU writes the breakpoint into the guest's memory."""
-    return list_reads() or not under_kvm()
+    kernel has mapped that code, because QEMU writes the breakpoint into the guest's memory.
+    gdbtools keeps such a breakpoint off until then."""
+    if list_reads() or not under_kvm():
+        return True
+    gdbtools = getattr(gdb, "_gdbtools_session", None)
+    return hasattr(gdbtools, "holds_breakpoints_back") and gdbtools.holds_breakpoints_back()
 
 
 def listed():
@@ -207,7 +211,8 @@ class ModuleSymbols(symbols.LxSymbols):
     A module's file is looked for in DIR, in the tree's EXT_MODULES and in the kernel tree.
     The symbols of a module that the guest removes go with it.  Those of its init code go
     once that code has run.  gdb runs this command by itself at its first prompt, and under
-    KVM at the first one in the running kernel.  vmlinux's symbols stay as they are."""
+    KVM without gdbtools at the first one in the running kernel.  vmlinux's symbols stay as
+    they are."""
 
     # The kernel's breakpoint on a new module reads all symbol files again for a module that
     # is in this list.  load_module_symbols needs no such list.
@@ -281,7 +286,7 @@ class ModuleSymbols(symbols.LxSymbols):
                 frame.select()
         if not in_user_mode:  # no CPU has the kernel mapped: it has not started
             self.match({})
-            if under_kvm():
+            if not can_follow():
                 self.unfollow()
 
     def match(self, present):
