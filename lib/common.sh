@@ -589,6 +589,21 @@ kbl_conf_get() { # kbl_conf_get FILE KEY
     printf '%s\n' "$v"
 }
 
+# A board's DTB may name several device trees, because kernel versions build the
+# same board under different names: the first one this source has built counts.
+kbl_board_dtb() { # kbl_board_dtb BOARD_CONF SOURCE
+    local -a names
+    local name
+    read -r -a names <<<"$(kbl_conf_get "$1" DTB)"
+    for name in ${names[@]+"${names[@]}"}; do
+        [[ "$name" == /* ]] || name="$2/$name"
+        [[ -f "$name" ]] || continue
+        printf '%s\n' "$name"
+        return 0
+    done
+    return 1
+}
+
 # Every key tree.conf states, each once, in order of first appearance.
 kbl_tree_keys() {
     sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)[[:space:]]*=.*/\1/p' "$1/tree.conf" \

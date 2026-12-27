@@ -362,10 +362,9 @@ USAGE
             [[ ${#_miss[@]} -eq 0 ]] || die "$(kbl_tree_label "$tree") cannot run on $board: its .config lacks
        ${_miss[*]} (KCONFIG in $_bconf)"
         fi
-        _bdtb="$(_bget DTB)"
-        if [[ -n "$_bdtb" ]]; then
-            [[ "$_bdtb" == /* ]] || _bdtb="$src/$_bdtb"
-            [[ -f "$_bdtb" ]] || die "no device tree at $_bdtb (DTB in $_bconf)
+        if [[ -n "$(_bget DTB)" ]]; then
+            _bdtb="$(kbl_board_dtb "$_bconf" "$src")" \
+                || die "$src has built no device tree that DTB in $_bconf names: $(_bget DTB)
        build it first: kbuildlab build $(kbl_tree_label "$tree")"
         fi
     fi

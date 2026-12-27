@@ -670,10 +670,11 @@ EOF
         _dt_stage_line booted "$note"
     fi
     if [[ -n "$_dt_board" ]]; then
-        bdtb="$(kbl_conf_get "$KBL_REPO/boards/$_dt_board.conf" DTB)"
         src="$(kbl_tree_src "$_dt_tree")"
-        [[ -n "$bdtb" && "$bdtb" != /* ]] && bdtb="$src/$bdtb"
-        [[ -n "$bdtb" && -f "${bdtb%.dtb}.dts" ]] && say "kernel       ${bdtb%.dtb}.dts, which the kernel build compiles for $_dt_board"
+        if bdtb="$(kbl_board_dtb "$KBL_REPO/boards/$_dt_board.conf" "$src")"; then
+            [[ ! -f "${bdtb%.dtb}.dts" ]] || bdtb="${bdtb%.dtb}.dts"
+            say "kernel       $bdtb, which the kernel build compiles for $_dt_board"
+        fi
     fi
     say "structure    of ${stage:-$force}, $f"
     _dt_fdt summary "$f"

@@ -326,8 +326,10 @@ a signal death.
 `run --board NAME` boots the tree on a real SoC machine model instead of the
 tree's default machine so you can study I2C, SPI, GPIO, and UART on real
 controller models. Each board is a `boards/NAME.conf` file in `tree.conf`
-syntax whose values override the tree's settings for that run. `--board` with
-no name lists the boards available for the tree's architecture.
+syntax whose values override the tree's settings for that run. Its `DTB` may
+name several device trees of the kernel source, and the first one the tree has
+built is used. `--board` with no name lists the boards available for the tree's
+architecture.
 
 `run` refuses a board for another architecture and refuses a tree whose
 `.config` lacks any symbol listed in the board's `KCONFIG`, naming each missing
@@ -338,7 +340,7 @@ the run state (with `KBL_BOARD` added) work the same as on the default machine.
 
 | Board | Machine | Console | Buses and devices |
 | --- | --- | --- | --- |
-| `imx8mp-evk` | NXP i.MX 8M Plus EVK on the tree's own `imx8mp-evk.dtb`; QEMU runs no U-Boot or TF-A | `ttymxc1` | UART x3, I2C x3, GPIO x5, USDHC (`/persist` in the SD slot), FEC Ethernet, DesignWare PCIe |
+| `imx8mp-evk` | NXP i.MX 8M Plus EVK on the tree's own `imx8mp-evk-pcie.dtb` (`imx8mp-evk.dtb` before 7.2); QEMU runs no U-Boot or TF-A | `ttymxc1` | UART x3, I2C x3, GPIO x5, USDHC (`/persist` in the SD slot), FEC Ethernet, DesignWare PCIe |
 | `sifive_u` | SiFive HiFive Unleashed (FU540) under OpenSBI, on QEMU's own device tree | `ttySIF0` | UART x2, SPI x2 (an `is25wp256` NOR on `spi0`, `/persist` as an SD card on `spi1`), GPIO, GEM Ethernet |
 
 Neither board provides `fw_cfg`, so there is no `vmcoreinfo` and `drgn` cannot
