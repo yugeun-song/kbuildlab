@@ -529,8 +529,23 @@ _keep_dir() { printf '%s\n' "$(kbl_tree_data "$1")/.build-keep"; }
 _src_head() { git -C "$1" rev-parse --verify --quiet HEAD 2>/dev/null; }
 _stamp() { printf '%s\n' "$(kbl_tree_data "$1")/$2.stamp"; }
 
+# A stage runs again when one of kbuildlab's own files changed that it reads.
+# These belong to no stage, or to the indexes alone; every other file counts as
+# read by the build.
+_KBL_NO_STAGE=(lib/cli.py lib/resume.sh lib/run-gdb.sh lib/run-drgn.sh 'lib/gdb-*.py'
+    lib/pwndbg-lldb-attach.py 'presets/editor/*')
+_KBL_INDEX_ONLY=(lib/tags.sh lib/index/build_symbols.py lib/index/clangd.py 'lib/index/ctags-shim/*'
+    lib/index/inactive_regions.py lib/index/tags-index.sh lib/index/tags-merge.sh
+    lib/index/tagview.py 'presets/clangd/*')
+
+_own_sum() { # _own_sum FIND-TEST...
+    (cd "$KBL_REPO" && find lib presets -type f ! -path '*/__pycache__/*' "$@" -print0 \
+        | LC_ALL=C sort -z | xargs -0 sha1sum | sha1sum | cut -c1-40)
+}
+
 _build_inputs() { # _build_inputs TREE
     local tree="$1" src c d e
+    local -a others=()
     src="$(kbl_tree_src "$tree")" || return 1
     c="$(kbl_container)" || return 1
     printf 'head %s\n' "$(_src_head "$src")"
@@ -545,8 +560,8 @@ _build_inputs() { # _build_inputs TREE
         printf 'ext %s %s\n' "$d" "$(find "$d" -type f \( -name '*.[chS]' -o -name Kbuild -o -name Makefile -o -name 'Kconfig*' \) \
             ! -name '*.mod.c' -printf '%P %s %T@\n' 2>/dev/null | LC_ALL=C sort | sha1sum | cut -c1-40)"
     done
-    printf 'kbuildlab %s\n' "$(cd "$KBL_REPO" && find lib presets -type f ! -path '*/__pycache__/*' -print0 \
-        | LC_ALL=C sort -z | xargs -0 sha1sum | sha1sum | cut -c1-40)"
+    for d in "${_KBL_NO_STAGE[@]}" "${_KBL_INDEX_ONLY[@]}"; do others+=(! -path "$d"); done
+    printf 'kbuildlab %s\n' "$(_own_sum "${others[@]}")"
 }
 
 _build_current() { # _build_current TREE

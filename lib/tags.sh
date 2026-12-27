@@ -105,8 +105,13 @@ _clangd_index() { # _clangd_index TREE [gen|warm]
 }
 
 _part_inputs() { # _part_inputs TREE tags|clangd|kmx
-    local k
+    local k f
+    local -a own=(-path lib/tags.sh)
     _build_inputs "$1" || return 1
+    if [[ "$2" != kmx ]]; then
+        for f in "${_KBL_INDEX_ONLY[@]}"; do own+=(-o -path "$f"); done
+    fi
+    printf 'indexing %s\n' "$(_own_sum \( "${own[@]}" \))"
     case "$2" in
         tags) printf 'tags %s drivers %s\n' "${KBL_TAGS_VIEW:-1}" "${KBL_DRIVERS_INDEX:-1}" ;;
         clangd) printf 'clangd %s %s warm %s drivers %s\n' "${KBL_CLANGD:-1}" "$(clangd --version 2>/dev/null | head -1)" \

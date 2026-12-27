@@ -82,8 +82,9 @@ changed (sources, `.config`, `tree.conf`, container image, `EXT_MODULES`,
 kbuildlab, `clangd`, or `kmx`), `update` skips that tree and marks it `=`. The
 data directory stores separate fingerprints for the build and for each index
 (`tags`, `clangd`, `kmx`), so upgrading `clangd` or `kmx` rebuilds only its own
-index. `clangd` indexes warm last, running as many trees in parallel as free
-memory allows.
+index. An edit to kbuildlab itself repeats only the stages that read the edited
+file; the debugger scripts belong to none. `clangd` indexes warm last, one tree
+after another on all cores.
 
 Firmware for the selected trees updates first (once per firmware) and is
 skipped when its source and settings still match the built image. Finally, any
