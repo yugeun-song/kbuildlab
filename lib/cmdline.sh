@@ -142,6 +142,15 @@ kbl_cmdline_drop_kaslr() {
     return 0
 }
 
+# kbl_timer_word ARCH USE_KVM: the word that skips the x86 kernel's test of its
+# timer, for an emulated guest.  The test counts a few milliseconds of timer ticks
+# early in the boot.  A guest that has to wait for a CPU of a busy host loses ticks,
+# and its kernel then panics: "timer doesn't work through Interrupt-remapped
+# IO-APIC".  Under KVM the kernel skips the test by itself.
+kbl_timer_word() { # kbl_timer_word ARCH 0|1
+    if [[ "$1" == x86_64 && "$2" -eq 0 ]]; then printf 'no_timer_check\n'; fi
+}
+
 # kbl_qemu_take_append ARG...: qemu arguments with their -append taken out; the
 # values go to _KBL_QEMU_APPEND and everything else, in order, to _KBL_QEMU_REST.
 # The run owns the kernel's command line, which under u-boot and grub is not on

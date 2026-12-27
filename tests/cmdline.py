@@ -169,6 +169,15 @@ with tempfile.TemporaryDirectory() as root:
 r = bash('kbl_cmdline_drop_kaslr "$@"', "console=ttyS0 kaslr quiet", "nokaslr", "loglevel=8")
 check(r.stdout.split() == ["console=ttyS0", "quiet", "loglevel=8"], "the KASLR words are left out: %r" % r.stdout)
 
+for arch, kvm, want in (
+    ("x86_64", "0", "no_timer_check"),
+    ("x86_64", "1", ""),
+    ("arm64", "0", ""),
+    ("riscv64", "0", ""),
+):
+    r = bash('kbl_timer_word "$@"', arch, kvm)
+    check(r.returncode == 0 and r.stdout.strip() == want, "the timer word of %s, KVM %s: %r" % (arch, kvm, r.stdout))
+
 if failed:
     print("%d of %d checks failed" % (failed, checked))
     sys.exit(1)

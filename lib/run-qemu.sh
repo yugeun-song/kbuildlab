@@ -985,8 +985,12 @@ USAGE
         [[ "$_iommu" == smmuv3 ]] && machine="$machine,iommu=smmuv3"
     fi
 
+    use_kvm=0
+    [[ "$arch" == "x86_64" && "$KVM" -eq 1 && -r /dev/kvm && -w /dev/kvm ]] && use_kvm=1
     append="console=$console"
+    _timer_word="$(kbl_timer_word "$arch" "$use_kvm")"
     [[ -n "$_kaslr_word" ]] && append="$append $_kaslr_word"
+    [[ -n "$_timer_word" ]] && append="$append $_timer_word"
     [[ "$_iommu" == intel-iommu ]] && append="$append intel_iommu=on"
     [[ "$ROOT" == disk ]] && append="$append root=PARTUUID=$_puuid rootwait rw"
     # Extra command-line words.  Stated per tree with CMDLINE_EXTRA= in tree.conf and
@@ -1474,8 +1478,6 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
         # timing, entropy, syscall counts -- depended on this being true.
         CMD+=(-nic none)
     fi
-    use_kvm=0
-    [[ "$arch" == "x86_64" && "$KVM" -eq 1 && -r /dev/kvm && -w /dev/kvm ]] && use_kvm=1
     # `-cpu host` needs KVM; under TCG (the default, wanted for deterministic early
     # -boot HW breakpoints) fall back to a fully-featured emulated CPU.
     if [[ "$cpu" == "host" && $use_kvm -eq 0 ]]; then

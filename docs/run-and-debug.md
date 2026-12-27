@@ -70,6 +70,11 @@ disabled` is inconclusive because x86 prints that offset only when
 `CONFIG_RANDOMIZE_MEMORY` is enabled (the preset leaves it off); `kearly kaslr
 auto` measures the slide either way.
 
+An x86_64 guest under TCG also gets `no_timer_check`. Its kernel tests the
+timer early in the boot by counting ticks for a few milliseconds, and panics
+when a busy host takes the CPU away from the guest in that time. Under KVM the
+kernel skips this test by itself.
+
 Any QEMU `-append` (after `--` or in `QEMU_ARGS`) is stripped from QEMU's
 arguments and appended to the kernel command line after `CMDLINE_EXTRA` and
 `--append`. Under U-Boot and GRUB, QEMU does not carry the kernel command line
