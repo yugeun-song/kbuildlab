@@ -535,8 +535,8 @@ _stamp() { printf '%s\n' "$(kbl_tree_data "$1")/$2.stamp"; }
 _KBL_NO_STAGE=(lib/cli.py lib/resume.sh lib/run-gdb.sh lib/run-drgn.sh 'lib/gdb-*.py' 'lib/drgn-*.py'
     lib/pwndbg-lldb-attach.py 'presets/editor/*')
 _KBL_BOOT_ONLY=('boards/*' lib/run-qemu.sh lib/cmdline.sh lib/dt.sh lib/firmware.sh lib/drvlive.py
-    lib/dtcap.py lib/fdt.py lib/guestpty.py lib/live.py lib/qemufw.py lib/qmp.py lib/winsize.py
-    'presets/firmware/*')
+    lib/dtcap.py lib/fdt.py lib/findkernel.py lib/drgn-riscv64.py lib/guestpty.py lib/live.py
+    lib/qemufw.py lib/qmp.py lib/winsize.py 'presets/firmware/*')
 _KBL_INDEX_ONLY=(lib/tags.sh lib/index/build_symbols.py lib/index/clangd.py 'lib/index/ctags-shim/*'
     lib/index/inactive_regions.py lib/index/tags-index.sh lib/index/tags-merge.sh
     lib/index/tagview.py 'presets/clangd/*')

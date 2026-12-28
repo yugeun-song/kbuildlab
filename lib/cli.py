@@ -589,7 +589,7 @@ COMMANDS = [
             Opt("--tcp", "connect over the QMP TCP port rather than the unix socket"),
             Opt(
                 "--wait",
-                "wait for the guest to publish its vmcoreinfo note (default 300s)",
+                "wait until the guest's kernel is up (default 300s)",
                 "SECONDS",
                 "number:seconds",
                 optional=True,

@@ -37,6 +37,8 @@ EDITS = {
     "boards/imx8mp-evk.conf": ("boot",),
     "lib/run-qemu.sh": ("boot",),
     "lib/qmp.py": ("boot",),
+    "lib/findkernel.py": ("boot",),
+    "lib/drgn-riscv64.py": ("boot",),
     "presets/firmware/riscv64.conf": ("boot",),
     "lib/index/clangd.py": ("tags", "clangd"),
     "presets/clangd/workspace.yaml": ("tags", "clangd"),

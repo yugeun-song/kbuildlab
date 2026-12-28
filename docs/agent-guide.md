@@ -15,7 +15,7 @@ x86_64.
   fails while a formatter would change a file, an installed `ty` reports a
   problem, or a tracked file holds a non-Latin letter.
 - Each file in `tests/` is a standalone script, and no runner exists. Run
-  one as `python3 -B tests/NAME.py`. `guest.py`, `gdb-guest.py`,
+  one as `python3 -B tests/NAME.py`. `guest.py`, `gdb-guest.py`, `drgn-guest.py`,
   `dt-guest.py` and `run-refusals.py` take a registered tree and start QEMU;
   the others start no guest.
 - `lib/cli.py` describes every command's options for `--help` and Tab

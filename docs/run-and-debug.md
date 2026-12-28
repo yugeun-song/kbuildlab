@@ -286,24 +286,21 @@ the QMP channel and the tree's `vmlinux`. Unlike the gdbstub, QMP neither
 pauses the guest nor displaces an attached gdb, so `drgn` can inspect a
 running or gdb-attached guest.
 
-Two halves must be present, and `drgn` reports whichever is missing:
+`drgn` knows a kernel by its VMCOREINFO note. A kernel from Linux 4.17 on hands
+the note to QEMU once its drivers start (`-device vmcoreinfo`,
+`CONFIG_FW_CFG_SYSFS`). Where there is none, `kbuildlab drgn` finds the kernel in
+the guest's memory by the build ID of `vmlinux` and writes the note itself
+(`lib/findkernel.py`): on a board, on an older kernel, over `--tcp`, and from
+`start_kernel` on, with KASLR or without. That takes 0.3 to 1.3 seconds.
 
-- QEMU's `-device vmcoreinfo` advertises the guest's VMCOREINFO note.
-- The guest kernel writes that note, which requires `CONFIG_FW_CFG_SYSFS` and
-  `CONFIG_VMCORE_INFO` (`CONFIG_CRASH_CORE` before 6.10). Both are in the
-  preset and require Linux 4.17 or newer.
+`drgn` looks for the kernel once, when it connects. A session that starts before
+the kernel does therefore never finds it, and `kbuildlab drgn` says so. `--wait`
+attaches as soon as the kernel is up. It exits with an error if the kernel does
+not come up in time or the monitor stops answering.
 
-The kernel writes the note during `qemu_fw_cfg`'s device initcall after
-`start_kernel` returns. A guest frozen at reset or stopped at `start_kernel`
-has no note yet, and `drgn` constructs its `Program` on connect, so connecting
-too early never recovers. `kbuildlab drgn` probes for the note before handing
-over. `--wait` polls and attaches as soon as the note appears. It exits with an
-error if the note does not appear in time or the monitor stops answering.
-
-`drgn` identifies the guest automatically over the Unix socket. With `--tcp`,
-use `-- --vmcoreinfo PATH` to supply the note. Each monitor serves one client
-at a time. If the selected monitor is busy during the probe, the command exits
-with a timeout.
+Each monitor serves one client at a time. If the selected monitor is busy during
+the probe, the command exits with a timeout. `--tcp` is slow: a script that takes
+0.04 seconds over the socket takes 1 to 7 seconds there.
 
 `scripts/drgn/ops.py` resolves which implementation fills each slot of a
 handler table, combining guest memory with the tree's DWARF:
@@ -412,13 +409,12 @@ the run state (with `KBL_BOARD` added) work the same as on the default machine.
 | `imx8mp-evk` | NXP i.MX 8M Plus EVK on the tree's own `imx8mp-evk-pcie.dtb` (`imx8mp-evk.dtb` before 7.2); QEMU runs no U-Boot or TF-A | `ttymxc1` | UART x3, I2C x3, GPIO x5, USDHC (`/persist` in the SD slot), FEC Ethernet, DesignWare PCIe |
 | `sifive_u` | SiFive HiFive Unleashed (FU540) under OpenSBI, on QEMU's own device tree | `ttySIF0` | UART x2, SPI x2 (an `is25wp256` NOR on `spi0`, `/persist` as an SD card on `spi1`), GPIO, GEM Ethernet |
 
-Neither board provides `fw_cfg`, so there is no `vmcoreinfo` and `drgn` cannot
-attach. Neither board provides a general PCI bus for `run` (i.MX 8M Plus has a
-single DesignWare root port that accepts one device), so `virtio-rng`, the
-winsize port, `--emulate`, and `LAN_NICS` are omitted with a one-line notice
-each. Networking uses the board's own NIC with SSH forwarding, `/persist`
-attaches as an SD card (whose size QEMU requires to be a power of two), and the
-board's `QEMU_ARGS` replace the tree's.
+Neither board provides a general PCI bus for `run` (i.MX 8M Plus has a single
+DesignWare root port that accepts one device), so `virtio-rng`, the winsize port,
+`--emulate`, and `LAN_NICS` are omitted with a one-line notice each. Networking
+uses the board's own NIC with SSH forwarding, `/persist` attaches as an SD card
+(whose size QEMU requires to be a power of two), and the board's `QEMU_ARGS`
+replace the tree's.
 
 On `sifive_u`, QEMU exposes each CPU cluster to gdb as a separate inferior: the
 E51 is inferior 1 and the U54 cores running the kernel are inferior 2. The

@@ -29,14 +29,10 @@ kbuildlab drgn [TREE] [options] [-- DRGN ARGS]
                      'attach' uses, and what the run state is keyed on
   --qmp-port N       pick it by its QMP port instead
   --tcp              connect over the QMP TCP port rather than the unix socket.
-                     The port binds to loopback. drgn cannot read vmcoreinfo
-                     over TCP, so the guest is no longer identified as Linux
-                     unless you pass --vmcoreinfo yourself
-  --wait [SECONDS]   a guest that has not booted far enough cannot be identified,
-                     and drgn builds its Program once, at connect: wait for the
-                     guest to publish its vmcoreinfo note and attach then, rather
-                     than hand over a session where every symbol fails (default
-                     300s; Ctrl-C stops it)
+                     The port binds to loopback
+  --wait [SECONDS]   drgn looks for the kernel once, when it connects: wait until
+                     the guest's kernel is up, and attach then (default 300s;
+                     Ctrl-C stops it)
   --no-symbols       do not pass the tree's vmlinux to drgn
   --list|-l          list live guests and exit; never prompts
   --first            with several matches, take the lowest port instead of asking
@@ -45,8 +41,9 @@ kbuildlab drgn [TREE] [options] [-- DRGN ARGS]
   TREE is a tree's ID (or a unique prefix of 4+ hex digits), or a path inside its
   source; omitted, the current tree.
 
-  drgn reads a BOOTED kernel.  A guest still frozen at its reset vector has none
-  yet; this says so rather than letting drgn fail at it.
+  drgn reads a kernel from start_kernel on.  A guest still frozen at its reset
+  vector or in its firmware has none yet; this says so rather than letting drgn
+  fail at it.
 USAGE
 }
 while [[ $# -gt 0 ]]; do
@@ -163,14 +160,12 @@ qmpport="$(kbl_state_get "$_r_sf" KBL_QMP_PORT)"
 
 if [[ $TCP -eq 1 ]]; then
     [[ -n "$qmpport" ]] || die "drgn: --tcp, but that run recorded no QMP TCP port"
-    [[ $WAIT -eq 0 ]] || die "drgn: --wait requires the Unix monitor for automatic kernel identification"
     addr="127.0.0.1:$qmpport"
     _status="$(python3 -I "${KBL_REPO}/lib/qmp.py" --port "$qmpport" --peer-pid "$_r_pid" --timeout 3 query-status 2>&1)" \
         || die "drgn: QMP is unavailable: $_status"
 else
     [[ -n "$qmpsock" && -S "$qmpsock" ]] || die "drgn: the QMP unix socket this run recorded is gone
-       (${qmpsock:-none recorded}).  --tcp uses the TCP port instead, at the cost
-       of automatic Linux-kernel identification."
+       (${qmpsock:-none recorded}).  --tcp uses the TCP port instead."
     addr="$qmpsock"
 fi
 
@@ -182,11 +177,9 @@ if [[ $SYMBOLS -eq 1 ]]; then
        build it first: kbuildlab build $(kbl_tree_label "$tree")"
 fi
 
-# Whether this guest is readable is asked, not inferred.  A drgn that only
-# identifies -- no symbols -- answers in 0.1s, and it is the same question the
-# session is about to ask.  QMP's runstate cannot answer it: measured on
-# upstream-arm64, a guest held at start_kernel and one held at a late breakpoint
-# both read `debug`, and only the second is readable.
+# Whether drgn knows the kernel is asked, not inferred.  A drgn that only identifies
+# -- no symbols -- answers in 0.1s, and it is the same question the session is about
+# to ask.
 _identify() {
     local output
     if ! output="$(timeout --kill-after=1 "$1" drgn --qemu "$qmpsock" --no-default-symbols \
@@ -201,75 +194,58 @@ _identify() {
     printf 'unexpected kernel identification output: %s\n' "$output"
     return 1
 }
-_ident=""
-if [[ $TCP -eq 0 ]]; then
-    _probe=10
-    if [[ $WAIT -gt 0 ]]; then
-        _end=$((SECONDS + WAIT))
-        ((_probe <= WAIT)) || _probe="$WAIT"
-    fi
-    _ident="$(_identify "$_probe")" \
-        || die "drgn: QMP kernel identification failed or timed out${_ident:+: $_ident}"
-fi
 
-if [[ "$_ident" == 0 && $WAIT -gt 0 ]]; then
-    say "waiting      for the guest to publish its vmcoreinfo note (up to ${WAIT}s, Ctrl-C to stop)"
-    while [[ "$_ident" == 0 && $SECONDS -lt $_end ]]; do
+# drgn knows a kernel by the note that the kernel hands to QEMU.  It never sees that
+# note over TCP.  A board, a kernel before 4.17 and one that still starts hand out none.
+# lib/findkernel.py then finds the kernel itself.
+_note=""
+_why=""
+_found() { # _found [--running]: is there a kernel that drgn can read?
+    local seen
+    if [[ $TCP -eq 0 ]]; then
+        seen="$(_identify 10)" || die "drgn: QMP kernel identification failed or timed out${seen:+: $seen}"
+        [[ "$seen" != 1 ]] || return 0
+    fi
+    _why="no vmlinux to know the kernel by"
+    [[ -f "$vmlinux" ]] || return 1
+    local -a channel=(--qmp "$qmpsock")
+    [[ $TCP -eq 0 ]] || channel=(--qmp-port "$qmpport")
+    if ! seen="$(python3 -B "$KBL_REPO/lib/findkernel.py" "${channel[@]}" --vmlinux "$vmlinux" "$@")"; then
+        _why="$seen"
+        return 1
+    fi
+    _note="$seen"
+}
+
+if [[ $WAIT -gt 0 ]]; then
+    _end=$((SECONDS + WAIT))
+    until _found --running; do
+        [[ $SECONDS -lt $_end ]] || die "drgn: no kernel came up within ${WAIT}s: $_why"
+        [[ -n "${_told:-}" ]] || say "waiting      for the guest's kernel (up to ${WAIT}s, Ctrl-C to stop)"
+        _told=1
         sleep 0.5
-        _probe=$((_end - SECONDS))
-        ((_probe > 0)) || break
-        ((_probe <= 10)) || _probe=10
-        _ident="$(_identify "$_probe")" \
-            || die "drgn: QMP kernel identification failed or timed out${_ident:+: $_ident}"
     done
-    [[ "$_ident" == 1 ]] || die "drgn: the guest published no vmcoreinfo within ${WAIT}s"
-    say "waiting      published after $((WAIT - (_end - SECONDS)))s"
+elif ! _found; then
+    warn "drgn: the guest on :$PORT has no kernel to read: $_why.
+       Every symbol lookup in this session raises ObjectNotFoundError, also after the
+       guest has booted, because drgn looks for the kernel once, when it connects.
+       Quit and run this again then, or use --wait to have it attach by itself."
 fi
 
-if [[ "$_ident" == 0 ]]; then
-    # The note is written from qemu_fw_cfg's device initcall, so it does not
-    # exist while the kernel is still inside start_kernel -- which is where an
-    # early-boot session usually is.  Say how far to go, not just "continue".
-    if [[ "$(kbl_qmp_runstate "$_r_sf")" == prelaunch ]]; then
-        warn "drgn: the guest on :$PORT has never been started -- it is frozen at its
-       reset vector, so there is no kernel in memory.  Every symbol lookup in this
-       session raises ObjectNotFoundError, and it will keep doing so: drgn builds
-       its Program when it connects, so continuing the guest afterwards changes
-       nothing here.  Quit this session and run it again once the guest has booted,
-       or start it with --wait so it attaches by itself when the guest is ready."
-    else
-        warn "drgn: the guest on :$PORT has not published its vmcoreinfo note, so drgn
-       cannot tell it is a Linux kernel and every symbol lookup raises
-       ObjectNotFoundError.
-
-       That note is written by qemu_fw_cfg's device initcall, which runs inside
-       do_initcalls() -- after start_kernel has returned.  A guest stopped at
-       start_kernel is too early: let it reach userspace first.
-
-       This session will not recover on its own.  drgn builds its Program when it
-       connects, so booting the guest further does not re-identify it: quit and
-       run this again, or use --wait to have it attach when the guest is ready."
-    fi
-    _cfg="$src/.config"
-    if [[ -r "$_cfg" ]]; then
-        _missing=""
-        grep -qx 'CONFIG_FW_CFG_SYSFS=[ym]' "$_cfg" || _missing="$_missing CONFIG_FW_CFG_SYSFS"
-        grep -qxE 'CONFIG_(VMCORE_INFO|CRASH_CORE|KEXEC_CORE)=y' "$_cfg" \
-            || _missing="$_missing CONFIG_VMCORE_INFO"
-        [[ -n "$_missing" ]] && warn "       This tree is also built without$_missing, so it would not
-       write the note at any point.  'kbuildlab config $(kbl_tree_label "$tree") --preset',
-       then rebuild."
-    fi
-elif [[ "$_ident" == 1 ]]; then
-    say "kernel       identified from vmcoreinfo"
-fi
-
-# drgn 0.3.0 has no kernel address translation for riscv64, and a plugin adds it.
-# Unwinding a stack is part of drgn itself, and riscv64 has none there.
-if [[ "$arch" == riscv64 && "$_ident" != 0 ]]; then
-    export DRGN_PLUGINS="${DRGN_PLUGINS:+$DRGN_PLUGINS,}kbuildlab-riscv64=$KBL_REPO/lib/drgn-riscv64.py"
+# Unwinding a stack is part of drgn itself, and drgn 0.3.0 has none for riscv64.
+declare -a _plugins=()
+if [[ "$arch" == riscv64 ]]; then
+    _plugins+=("kbuildlab-riscv64=$KBL_REPO/lib/drgn-riscv64.py")
     say "riscv64      no stack traces: $(drgn --version 2>/dev/null | awk 'NR == 1 {print $1, $2}') cannot unwind a stack there; 'kbuildlab attach' can"
 fi
+if [[ -n "$_note" ]]; then
+    export KBL_VMCOREINFO="$_note"
+    _plugins+=("kbuildlab-kernel=$KBL_REPO/lib/drgn-kernel.py")
+    say "kernel       $(sed -n 's/^OSRELEASE=//p' <<<"$_note"), found in the guest's memory"
+fi
+for _p in ${_plugins[@]+"${_plugins[@]}"}; do
+    export DRGN_PLUGINS="${DRGN_PLUGINS:+$DRGN_PLUGINS,}$_p"
+done
 
 declare -a ARGS=(--qemu "$addr")
 [[ $SYMBOLS -eq 1 ]] && ARGS+=(-s "$vmlinux")
