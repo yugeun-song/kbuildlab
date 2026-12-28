@@ -5,7 +5,7 @@ import sys
 
 import gdb
 import gdb.types
-from linux import modules, symbols, utils
+from linux import cpus, modules, symbols, utils
 
 MASK = (1 << 64) - 1
 SHF_ALLOC, SHF_EXECINSTR = 2, 4
@@ -38,6 +38,20 @@ def read_memoryview(_inferior, start, length):
         place = gdb.Value((int(start) + len(found)) & MASK).cast(byte.array(step - 1).pointer())
         found += place.dereference().bytes
     return memoryview(found)
+
+
+number_of_thread = cpus.get_current_cpu
+
+
+def get_current_cpu():
+    """The kernel's scripts take gdb's number of the thread for the CPU's.  Any CPU can boot a
+    riscv64 kernel though, and it is CPU 0 then, so there the current task says the number.
+    tp points to that task in the kernel, and sscratch in user mode, where tp is the process's."""
+    if not utils.is_target_arch("riscv"):
+        return number_of_thread()
+    task = max(int(gdb.parse_and_eval(register)) & MASK for register in ("$tp", "$sscratch"))
+    task = gdb.Value(task).cast(gdb.lookup_type("struct task_struct").pointer())
+    return int(task["thread_info"]["cpu"])
 
 
 def file_sections(path):
@@ -393,4 +407,5 @@ class ModuleSymbols(symbols.LxSymbols):
 
 
 utils.read_memoryview = read_memoryview
+cpus.get_current_cpu = get_current_cpu
 symbols.LoadModuleBreakpoint.stop = stop_at_new_module

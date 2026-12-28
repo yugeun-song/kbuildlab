@@ -48,6 +48,7 @@ print("scripts:", value, " ".join(n for n in ("main.c", "slub.c") if "symtab %s"
 # What lib/gdb-module-symbols.py uses of the kernel's scripts when it starts.
 PACKAGE = {
     "__init__.py": "",
+    "cpus.py": "def get_current_cpu(): return 0",
     "modules.py": "",
     "utils.py": "",
     "symbols.py": """

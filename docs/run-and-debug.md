@@ -192,6 +192,10 @@ kernel out, because they take over 9 GB there; `--kernel-scripts` loads them. Th
 `lx-dmesg` of a kernel before 4.7 needs Python 2, so `attach` brings its own for
 such a kernel.
 
+On riscv64 any CPU can boot the kernel and is the kernel's CPU 0 then. `attach`
+gives the scripts the kernel's number, so `$lx_per_cpu(runqueues)` belongs to the
+selected CPU.
+
 A typedef that you type at a stop in assembler code, such as the kernel's first
 instruction, starts the same search: `print (u64)1` took 86 seconds and 7.5 GB
 there. gdbtools defines the kernel's integer typedefs as macros at such a stop
