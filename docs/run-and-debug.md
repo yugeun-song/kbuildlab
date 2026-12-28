@@ -204,8 +204,10 @@ slide detection and the internal MMU-crossing breakpoint. Session overrides in
 the environment or `tree.conf` still apply.
 
 QEMU TCG supports hardware watchpoints in system emulation. Use a small,
-addressable object such as `watch -location system_state` and check that GDB
-reports `Hardware watchpoint`. A software watchpoint can single-step the guest,
+addressable object such as `watch system_state` and check that GDB
+reports `Hardware watchpoint`. A `watch -location` keeps the address that the
+object had when you set it, so with KASLR gdbtools turns one off that was set
+before the kernel moved. A software watchpoint can single-step the guest,
 which is expensive over the remote connection. `show breakpoint condition-evaluation`
 reports whether GDB can evaluate breakpoint conditions on the target. When it
 evaluates a condition on the host, every hit crosses the remote connection.
@@ -231,7 +233,9 @@ Place such a breakpoint at a less frequently executed location if possible.
 - **KASLR**: gdbtools moves the kernel's symbols to the base that the kernel
   chose. In LLDB, and in GDB without gdbtools, they stay at their link
   addresses, where this kernel does not run. `attach` says so, and refuses
-  `--stop start_kernel`. An x86_64 guest under UEFI shows that base only in its
+  `--stop start_kernel`. An x86_64 kernel chooses its base while it decompresses
+  itself. For a breakpoint that waits for that, `continue` goes to the kernel's
+  entry first. An x86_64 guest under UEFI shows the base only in its
   RAM. `run` therefore gives QEMU the RAM as a file, and gdbtools finds the
   kernel there: `attach` to a guest with 4 GiB takes 4 seconds instead of 47.
   Without the file, when QEMU arguments of your own (`-m`, `-numa`, `-mem-path`

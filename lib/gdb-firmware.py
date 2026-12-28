@@ -52,6 +52,16 @@ def number(expression):
         return None
 
 
+class Handover(gdb.Breakpoint):
+    """Drops the firmware's symbols at the first instruction of the kernel.  They could go at
+    the first stop in the kernel, but gdb looks up its breakpoints again when a symbol file
+    goes, and then warns after each command that it does not find the one that stopped it."""
+
+    def stop(self):
+        firmware.leave()
+        return False
+
+
 class Firmware:
     """The symbols of the firmware, at the address where it runs, while it runs."""
 
@@ -61,6 +71,7 @@ class Firmware:
         self.kernel = None  # the address where the firmware puts the kernel image
         self.offset = None  # how far the symbols are from their link address
         self.objfile = None
+        self.handover = None
 
     def follow(self, path, kernel):
         if self.path is None:
@@ -75,6 +86,11 @@ class Firmware:
             gdb.events.before_prompt.connect(self.enter)
         elif path != self.path and self.objfile is not None:
             self.remove()
+        if kernel != self.kernel and self.handover is not None:
+            self.handover.delete()
+            self.handover = None
+        if kernel is not None and self.handover is None:
+            self.handover = Handover("*%#x" % kernel, gdb.BP_HARDWARE_BREAKPOINT, internal=True)
         self.path, self.segments, self.kernel = path, segments(path), kernel
         self.leave()
         self.enter()
