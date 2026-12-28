@@ -171,7 +171,8 @@ lib/run-qemu.sh           run launcher (lib/qemufw.py finds OVMF descriptors;
 lib/run-gdb.sh            attach for gdb and LLDB (lib/pwndbg-lldb-attach.py drives pwndbg-lldb;
                           lib/gdb-symbols.py writes the riscv64 symbols gdb reads;
                           lib/gdb-kernel-scripts.py loads the kernel's lx-* commands;
-                          lib/gdb-module-symbols.py follows the modules the guest loads)
+                          lib/gdb-module-symbols.py follows the modules the guest loads;
+                          lib/gdb-inferior.py attaches a board's second CPU cluster)
 lib/run-drgn.sh           drgn launcher (lib/qmp.py talks QMP;
                           lib/findkernel.py finds a kernel in the guest's memory, and
                           lib/drgn-kernel.py tells drgn about it;

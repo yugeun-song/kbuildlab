@@ -421,10 +421,9 @@ replace the tree's.
 On `sifive_u`, QEMU exposes each CPU cluster to gdb as a separate inferior: the
 E51 is inferior 1 and the U54 cores running the kernel are inferior 2. The
 board's `GDB_INFERIOR` tells `attach` to connect with `target extended-remote`,
-attach inferior 2, load `vmlinux` into it, and resume both clusters together.
-That session skips gdb's init files (and therefore pwndbg) because gdb 18.1
-aborts when pwndbg is loaded and gdb switches to an inferior that has no thread
-yet; gdbtools stays loaded.
+attach inferior 2, load `vmlinux` into it, and resume both clusters together
+(`lib/gdb-inferior.py`). It pauses pwndbg's events meanwhile: gdb 18.1 aborts when
+pwndbg acts on an inferior that has no thread yet.
 
 On `imx8mp-evk`, the device tree's `pca6416` GPIO expander (I2C3, `0x20`) is
 backed by a QEMU `pca9535` and appears in `gpiodetect`. It has no interrupt,
