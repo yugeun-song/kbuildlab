@@ -1663,11 +1663,17 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
         _vrefuse=" $(grep -lE '__virtio_clear_bit\([^,]+, *VIRTIO_F_(ACCESS|IOMMU)_PLATFORM\)' "$src"/drivers/virtio/*.c 2>/dev/null \
             | xargs -r sed -nE 's/.*\{ *VIRTIO_ID_([A-Z0-9_]+) *,.*/\1/p' | tr 'A-Z_' 'a-z-' | sort -u | tr '\n' ' ')"
     fi
+    # With ioeventfd, qemu registers each queue again whenever the guest stops and
+    # goes on, for example at a breakpoint.  That takes ten times as long as all
+    # the rest of such a stop does under KVM.
+    local -A _vioeventfd=()
     for ((_i = 0; _i < ${#CMD[@]} - 1; _i++)); do
         _d="${CMD[_i + 1]}"
         [[ "${CMD[_i]}" == -device && "${_d%%,*}" == virtio-* && "${_d%%,*}" != *-device ]] || continue
         [[ ",$_d," == *,disable-legacy=* ]] || _d="$_d,disable-legacy=on"
         _n="${_d%%,*}"
+        [[ -n "${_vioeventfd[$_n]:-}" ]] || _vioeventfd[$_n]="$("${CMD[0]}" -device "$_n,help" 2>/dev/null | grep -c '^ *ioeventfd=')"
+        [[ "${_vioeventfd[$_n]}" == 0 || ",$_d," == *,ioeventfd=* ]] || _d="$_d,ioeventfd=off"
         _n="${_n#virtio-}"
         if [[ $_vaccess -eq 0 || ",$_d," == *,iommu_platform=* ]]; then
             :

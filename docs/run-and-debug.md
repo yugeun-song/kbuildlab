@@ -244,8 +244,8 @@ without a stop. That takes one of the CPU's four debug registers, which `hbreak`
 and `watch` use as well. In GDB without gdbtools, use `hbreak` until the kernel
 has mapped itself, for example `hbreak start_kernel`; modules are followed from
 the first prompt after that. A breakpoint in a function that runs all the time,
-such as `ksys_read`, takes about 8 milliseconds per hit under KVM, and less than
-1 without it.
+such as `ksys_read`, takes about half a millisecond per hit, with KVM and
+without it.
 
 ## Several guests of one tree
 
@@ -545,6 +545,12 @@ negotiates `VIRTIO_F_ACCESS_PLATFORM` (Linux 4.8 and newer; v4.6 bypasses the
 IOMMU). Drivers that clear `VIRTIO_F_ACCESS_PLATFORM` (detected from
 `drivers/virtio/`, such as the balloon driver, which hands guest-physical pages
 to the host) omit `iommu_platform=on` so QEMU does not reject them.
+
+Virtio devices also run with `ioeventfd=off`. With QEMU's default, KVM registers
+every queue anew at each stop and start of the guest, and a breakpoint that is hit
+often takes ten times as long (6.6 instead of 0.6 ms per hit). The price under KVM
+is about 12% of the network throughput; disks are as fast as before. A
+`-device` of your own that names `ioeventfd` stays as it is.
 
 A custom device tree must also describe the IOMMU; `kbuildlab dt rebase`
 rewrites the tree onto an IOMMU-enabled machine. Kernels that do not parse
