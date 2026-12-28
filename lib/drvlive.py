@@ -22,9 +22,6 @@ import time
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 
-PAGE = 4096
-TRIES = 20
-PAUSE = 0.05
 HALT_GRACE = 3
 HALTED = re.compile(r"reboot: (?:Power down|System halted)")
 BOUND = (
@@ -118,58 +115,15 @@ def cmd_boot(a):
 
 def cmd_walk(a):
     import drgn
-    import live
-    import qmp
     from drgn import cast, container_of
     from drgn.helpers.linux.list import list_for_each_entry
+    from findkernel import Memory, Unread, find
 
-    class Reader(live.Monitor):
-        cpu = None
-
-        def page(self, address):
-            if address in self.pages:
-                return self.pages[address]
-            last = "no CPU of the guest translates it"
-            for attempt in range(TRIES):
-                if attempt:
-                    time.sleep(PAUSE)
-                order = [self.cpu] + [c for c in self.cpus if c != self.cpu] if self.cpu is not None else self.cpus
-                for cpu in order:
-                    try:
-                        self.ask("memsave", val=address, size=PAGE, filename=self.scratch, **{"cpu-index": cpu})
-                        with open(self.scratch, "rb") as f:
-                            data = f.read(PAGE + 1)
-                    except qmp.CommandError as e:
-                        last = str(e)
-                        continue
-                    if len(data) == PAGE:
-                        self.cpu = cpu
-                        self.pages[address] = data
-                        return data
-            raise drgn.FaultError("qemu does not read %#x of the kernel's memory (%s)" % (address, last), address)
-
-    mon = None
+    memory = None
     try:
-        mon = Reader([("127.0.0.1", a.qmp_port)], a.scratch)
-        prog = drgn.Program()
-        made = prog.extra_module("vmlinux", create=True)
-        module = made[0] if isinstance(made, tuple) else made
-        module.try_file(a.vmlinux, force=True)
-        banner = prog.symbol("linux_banner").address
-        mon.cpus = [int(c["cpu-index"]) for c in mon.ask("query-cpus-fast")]
-        for cpu in mon.cpus:
-            mon.cpu = cpu
-            mon.pages.clear()
-            try:
-                if mon.read(banner, 13, 0, False) == b"Linux version":
-                    break
-            except drgn.FaultError:
-                pass
-        else:
-            raise live.Unread("no CPU of the guest maps the kernel at %#x" % banner)
-        mon.pages.clear()
-        prog.add_memory_segment(0, 0xFFFFFFFFFFFFFFFF, mon.read, False)
-        build = live.identify(prog, module, mon, a.vmlinux)
+        memory = Memory([("127.0.0.1", a.qmp_port)], a.scratch)
+        prog, _ = find(memory, a.vmlinux)
+        build = prog.main_module().build_id.hex()
 
         def text(o):
             try:
@@ -239,12 +193,12 @@ def cmd_walk(a):
             % (len(drivers), sum(1 for d in drivers if d["devices"]), len(mods))
         )
         return 0
-    except (live.Unread, OSError, drgn.FaultError, LookupError) as e:
+    except (Unread, OSError, drgn.FaultError, LookupError) as e:
         print("drvlive: the guest's driver core is not read: %s" % e, file=sys.stderr)
         return 2
     finally:
-        if mon is not None:
-            mon.close()
+        if memory is not None:
+            memory.close()
 
 
 def main(argv):

@@ -4,11 +4,9 @@
     live.py [--qmp SOCKET] [--qmp-port N] --vmlinux FILE --tree BLOB
             --scratch FILE [--guest TEXT]
 
-The kernel is read from outside, through QEMU's monitor: QEMU translates the
-kernel's addresses (gva2gpa) and saves pages of its memory to the scratch FILE
-(pmemsave), and drgn supplies the symbols and layouts of the vmlinux.  Nothing
-runs in the guest and nothing stops it.  A monitor serves one client at a time,
-so the TCP one on 127.0.0.1 is asked when the socket's is taken.
+The kernel is read from outside, through QEMU's monitor (lib/findkernel.py): QEMU
+saves pages of its memory to the scratch FILE, and drgn supplies the symbols and
+layouts of the vmlinux.  Nothing runs in the guest and nothing stops it.
 
 One line per finding: "+ NAME TEXT" holds, "! NAME TEXT" does not, "? NAME
 TEXT" was not read, and "| TEXT" adds detail to the line before it.  Exit
@@ -26,96 +24,17 @@ import struct
 import subprocess
 import sys
 import tempfile
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fdt  # noqa: E402
-import qmp  # noqa: E402
+from findkernel import Memory, Unread, drgn, find  # noqa: E402
 
-try:
-    import drgn
-except ImportError:
-    print("? %-12s python's drgn module is not installed, so no running kernel is read" % "running")
-    sys.exit(2)
-
-PAGE = 4096
-TRIES = 5
-PAUSE = 0.05
-GREETING_TIMEOUT = 3.0
-REPLY_TIMEOUT = 10.0
 WALK_LIMIT = 4096
 TREE_LIMIT = 4 << 20
 ACPI_LIMIT = 16 << 20
 ACPI_HEADER_SIZE = 36
 SHOWN = 8
 RAM = b"System RAM"
-NOTE_OWNER = b"GNU\0"
-
-
-class Unread(Exception):
-    pass
-
-
-class Monitor:
-    def __init__(self, endpoints, scratch):
-        self.scratch = scratch
-        self.pages = {}
-        why = "none is recorded"
-        for endpoint in endpoints:
-            try:
-                self.monitor = qmp.Monitor(endpoint, qmp.deadline_after(GREETING_TIMEOUT))
-            except (OSError, ValueError) as e:
-                why = str(e)
-            else:
-                return
-        raise Unread("its monitor does not answer: %s" % why)
-
-    def close(self):
-        self.monitor.close()
-        try:
-            os.unlink(self.scratch)
-        except OSError:
-            pass
-
-    def ask(self, name, **arguments):
-        return self.monitor.ask(name, qmp.deadline_after(REPLY_TIMEOUT), **arguments)
-
-    def page(self, address):
-        if address in self.pages:
-            return self.pages[address]
-        why = "no answer"
-        for attempt in range(TRIES):
-            if attempt:
-                time.sleep(PAUSE)
-            text = self.ask("human-monitor-command", **{"command-line": "gva2gpa %#x" % address})
-            found = re.search(r"gpa:\s*(0x[0-9a-fA-F]+)", text)
-            if not found:
-                why = text.strip() or why
-                continue
-            try:
-                self.ask("pmemsave", val=int(found.group(1), 16), size=PAGE, filename=self.scratch)
-                with open(self.scratch, "rb") as f:
-                    data = f.read(PAGE + 1)
-            except qmp.CommandError as e:
-                why = str(e)
-                continue
-            if len(data) == PAGE:
-                self.pages[address] = data
-                return data
-            why = "a short read"
-        raise drgn.FaultError("qemu does not read %#x of the kernel's memory (%s)" % (address, why), address)
-
-    def read(self, address, count, offset, physical):
-        if physical:
-            raise drgn.FaultError("physical memory is not read here", address)
-        out = bytearray()
-        while count:
-            base = address & ~(PAGE - 1)
-            n = min(count, PAGE - (address - base))
-            out.extend(self.page(base)[address - base : address - base + n])
-            address += n
-            count -= n
-        return bytes(out)
 
 
 def ones(mask):
@@ -199,42 +118,19 @@ class Findings:
         self.line("+" if holds else "!", name, text, detail)
 
 
-def identify(prog, module, monitor, vmlinux):
-    if not module.build_id:
-        raise Unread("%s carries no build ID to know its kernel by" % vmlinux)
-    try:
-        start, stop = prog.symbol("__start_notes").address, prog.symbol("__stop_notes").address
-        notes = prog.read(start, stop - start)
-    except (drgn.FaultError, LookupError):
-        notes = b""
-    if module.build_id not in notes:
-        if NOTE_OWNER in notes:
-            raise Unread(
-                "it runs another build than %s, which was built again since or belongs to another tree" % vmlinux
-            )
-        status = monitor.monitor.status(qmp.deadline_after(REPLY_TIMEOUT))
-        raise Unread("no kernel is up where %s was linked, and qemu reports the guest %s" % (vmlinux, status))
-    if int(prog["system_state"]) == int(prog.constant("SYSTEM_BOOTING")):
-        raise Unread("its kernel is still booting, and what it recognises is read once it is up")
-    return module.build_id.hex()
-
-
 @contextmanager
 def running_kernel(args, scratch):
     endpoints = [args.qmp] if args.qmp else []
     if args.qmp_port:
         endpoints.append(("127.0.0.1", args.qmp_port))
-    monitor = Monitor(endpoints, scratch)
+    memory = Memory(endpoints, scratch)
     try:
-        prog = drgn.Program()
-        made = prog.extra_module("vmlinux", create=True)
-        module = made[0] if isinstance(made, tuple) else made
-        module.try_file(args.vmlinux, force=True)
-        prog.add_memory_segment(0, 0xFFFFFFFFFFFFFFFF, monitor.read, False)
-        build = identify(prog, module, monitor, args.vmlinux)
-        yield prog, monitor, build
+        prog, _ = find(memory, args.vmlinux)
+        if int(prog["system_state"]) == int(prog.constant("SYSTEM_BOOTING")):
+            raise Unread("its kernel is still booting, and what it recognises is read once it is up")
+        yield prog, memory, prog.main_module().build_id.hex()
     finally:
-        monitor.close()
+        memory.close()
 
 
 def check(args, out, scratch):

@@ -699,8 +699,6 @@ _dt_live() { # _dt_live LABEL: hold each running guest of the tree against the t
         if [[ "$dtb" != "$want" && ! (-n "$dtb" && -n "$want" && "$dtb" -ef "$want") ]]; then
             [[ -n "$dtb" ]] || dtb="the $_dt_base's own tree"
             say "running      the guest on :$_r_port was started on $dtb, not on the tree now in force: not held against it"
-        elif [[ "$_r_kaslr" == 1 ]]; then
-            say "running      the guest on :$_r_port randomises its kernel's addresses (--kaslr), so vmlinux does not tell where to read"
         elif [[ -z "$qmp$port" ]]; then
             say "running      the guest on :$_r_port has no monitor (--no-qmp), so its kernel is not read"
         elif [[ ! -f "$vmlinux" ]]; then
@@ -849,7 +847,6 @@ cmd_bootinfo() {
     kbl_pick_guest bootinfo "$tree" "$port" "$selected" 0 0 || return 1
     kbl_row_fields "$KBL_GUEST_ROW"
     [[ -n "$_r_sf" && -n "$_r_tree" ]] || die "bootinfo: run this guest with kbuildlab first"
-    [[ "$_r_kaslr" == 0 ]] || die "bootinfo: this guest must have been started without KASLR"
     qmp="$(kbl_state_get "$_r_sf" KBL_QMP_SOCK)"
     qmp_port="$(kbl_state_get "$_r_sf" KBL_QMP_PORT)"
     [[ -n "$qmp$qmp_port" ]] || die "bootinfo: the guest has no QMP monitor (--no-qmp)"

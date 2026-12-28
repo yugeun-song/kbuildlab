@@ -605,7 +605,7 @@ COMMANDS = [
         "[TREE] [--port N]",
         args=["tree"],
         opts=[Opt("--port|-p", "pick the guest by its gdb port", "N", "port")],
-        notes=["Use a booted kbuildlab guest with QMP and without KASLR. Prints the new snapshot directory."],
+        notes=["Use a booted kbuildlab guest with QMP. Prints the new snapshot directory."],
     ),
     Cmd(
         "resume",

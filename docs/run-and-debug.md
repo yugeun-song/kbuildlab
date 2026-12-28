@@ -613,8 +613,8 @@ firmware runs ("Symbols of modules, U-Boot and a KASLR kernel").
 ## Boot information
 
 `kbuildlab bootinfo [TREE] [--port N]` captures a booted guest over QMP. It uses
-the guest's matching `vmlinux`, requires a boot without KASLR, and prints the
-new snapshot directory under the tree's `bootinfo/` data directory. An arm64
+the guest's matching `vmlinux` and prints the new snapshot directory under the
+tree's `bootinfo/` data directory. An arm64
 or riscv64 snapshot contains the device tree held by Linux as `booted.dtb` and
 `booted.dts`, including boots on an unedited tree. An x86_64 snapshot contains
 the setup header, EFI handoff metadata, and firmware e820 entries. It captures
@@ -690,8 +690,8 @@ While a guest is running, `dt check` also compares what the live kernel
 recognizes against the custom tree and QEMU: the kernel's FDT, CPUs, System
 RAM, and memblock reservations. `dt check` reads the kernel externally via QMP
 and `vmlinux` without running code in the guest or pausing it; this requires
-Python's `drgn` and a run without `--kaslr`. A guest booted on a different
-device tree than the one currently attached is named and skipped.
+Python's `drgn`. A guest booted on a different device tree than the one currently
+attached is named and skipped.
 
 To create a hole in guest memory, add a `no-map` region under
 `/reserved-memory`: the machine keeps its RAM while the kernel excludes the
