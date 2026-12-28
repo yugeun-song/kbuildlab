@@ -156,7 +156,8 @@ lib/cmdline.sh            kernel command line assembly and KASLR option resoluti
 lib/registry.sh           ls/trees, inspect, add, get/set/unset, edit, mv, rm, prune
                           (lib/treeinfo.py reads reported tree metadata)
 lib/build.sh              build container and toolchain; sync, config, build, module staging
-                          (lib/preset.py selects and verifies release profiles)
+                          (lib/preset.py selects and verifies release profiles;
+                          lib/as-shim/as keeps the macros of riscv64 kernels readable)
 lib/lab.sh                init and lab/ snapshot records
 lib/tags.sh               tags: ctags, cscope, gtags, clangd, and kmx
 lib/update.sh             update orchestration

@@ -225,6 +225,10 @@ _llvm_tools() { # _llvm_tools TREE
 # dynamic ftrace, which links the kernel with --no-relax: the relocations that
 # only relaxation uses are dead weight then, and -mno-relax, which the kernel
 # itself gives its modules, leaves them out.  Neither changes an instruction.
+# With gcc's macro definitions the labels do a third harm: ld loses most
+# references to a header's shared macros, and gdb needs ten seconds and
+# gigabytes for each source file it reads.  -B makes gcc run lib/as-shim/as,
+# which puts the labels right after the assembler.
 #
 # One make variable is read off the tree the same way.  A kernel whose
 # Kbuild.include escapes '#' in .cmd files as make 4.2 wanted has every command
@@ -268,6 +272,9 @@ _cc_args() { # _cc_args TREE ARCH LLVM
         && grep -qx 'CONFIG_DYNAMIC_FTRACE=y' "$src/.config" 2>/dev/null \
         && grep -qE '^[[:space:]]*LDFLAGS_vmlinux.*--no-relax$' "$src/arch/riscv/Makefile" 2>/dev/null; then
         kf="${kf:+$kf }-mno-relax"
+    fi
+    if [[ "$2" == riscv64 && -z "$3" && " $kf " =~ [[:space:]]-g(gdb)?3[[:space:]] ]]; then
+        kf="$kf -B$KBL_REPO/lib/as-shim/"
     fi
     # Each key stands on its own.  HOSTCC_FLAGS in particular must not need GCC= to
     # take effect: a tree can want -fcommon on the image's own compiler without

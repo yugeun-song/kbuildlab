@@ -4,6 +4,7 @@
 import contextlib
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -151,6 +152,46 @@ class Presets(unittest.TestCase):
                 )
                 found = [line for line in r.stdout.splitlines() if line.startswith("KCFLAGS=")]
                 self.assertEqual(found, ["KCFLAGS=" + flags] if flags else [], r.stderr)
+
+    def test_riscv64_macros_go_through_the_assembler_shim(self):
+        (self.root / "Makefile").write_text("KBUILD_CFLAGS += -fno-PIE\n")
+        script = (
+            'source "$1/lib/common.sh"; source "$1/lib/build.sh"; root="$2"; own="$3"; '
+            'kbl_tree_src() { echo "$root"; }; kbl_tree_get() { [[ "$2" != KCFLAGS ]] || echo "$own"; }; '
+            '_cc_args tree "$4" "$5"'
+        )
+        info, shim = "CONFIG_DEBUG_INFO=y\nCONFIG_DEBUG_INFO_REDUCED=y\n", "-B%s/lib/as-shim/" % REPO
+        for arch, config, own, llvm, flags in (
+            ("riscv64", info, "", "", "-g3 " + shim),
+            ("riscv64", "", "-ggdb3", "", "-ggdb3 " + shim),
+            ("riscv64", info, "-g2", "", "-g2"),
+            ("riscv64", info, "", "1", "-g3 -fdebug-macro"),
+            ("arm64", info, "", "", "-g3"),
+        ):
+            with self.subTest(arch=arch, config=config, own=own, llvm=llvm):
+                self.config.write_text(config)
+                r = subprocess.run(
+                    ["bash", "-c", script, "bash", REPO, self.root, own, arch, llvm], capture_output=True, text=True
+                )
+                found = [line for line in r.stdout.splitlines() if line.startswith("KCFLAGS=")]
+                self.assertEqual(found, ["KCFLAGS=" + flags], r.stderr)
+
+    @unittest.skipUnless(shutil.which("riscv64-linux-gnu-gcc"), "no riscv64 compiler on this host")
+    def test_the_assembler_shim_keeps_every_reference_to_shared_macros(self):
+        (self.root / "shared.h").write_text("#define ONE 1\n#define TWO 2\n")
+        (self.root / "own.h").write_text("#define OWN 3\n#define OTHER 4\n")
+        # The header of its own gives the first object other label numbers.
+        (self.root / "a.c").write_text('#include "own.h"\n#include "shared.h"\nint a(void) { return OWN + ONE; }\n')
+        (self.root / "b.c").write_text('#include "shared.h"\nint b(void) { return TWO; }\n')
+        cc = ["riscv64-linux-gnu-gcc", "-g3", "-O2", "-ffreestanding", "-nostdlib", "-B%s/lib/as-shim/" % REPO]
+        for name in ("a", "b"):
+            subprocess.run([*cc, "-c", name + ".c", "-o", name + ".o"], cwd=self.root, check=True)
+        subprocess.run([*cc, "-r", "a.o", "b.o", "-o", "ab.o"], cwd=self.root, check=True)
+        subprocess.run([*cc, "-Wl,-e,0", "ab.o", "-o", "ab"], cwd=self.root, check=True)
+        r = subprocess.run(["readelf", "-wm", "ab"], cwd=self.root, capture_output=True, text=True, check=True)
+        imports = [line.split()[-1] for line in r.stdout.splitlines() if "DW_MACRO_import" in line]
+        self.assertGreater(len(imports), 2)
+        self.assertNotIn("0", imports, r.stdout)
 
     def test_riscv64_links_without_the_labels_no_relocation_names(self):
         (self.root / "scripts").mkdir()

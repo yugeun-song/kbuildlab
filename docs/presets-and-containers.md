@@ -208,6 +208,10 @@ name them.
     ftrace), and `--discard-locals` for the final link of relocatable riscv64
     kernels with GNU ld. The instructions stay the same, but the last link steps
     no longer hold tens of millions of assembler labels in memory;
+  - `-B.../lib/as-shim/` on riscv64 kernels that GCC builds with `-g3`.
+    `lib/as-shim/as` runs the assembler and gives the labels of shared macro
+    definitions one name. Without it `ld` loses most references to them, and
+    gdb finds wrong macros, after 10 s of reading for each source file;
   - the `make-cmd` `$(pound)` fix so make-4.2-era kernels build incrementally
     under make 4.3+.
 

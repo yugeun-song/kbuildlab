@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""The riscv64 assembler as gcc -g3 needs it: the real one runs, then every
+label of shared macro definitions gets the same name.
+
+gcc puts the macros of a header into a COMDAT group, of which a link keeps one
+copy, and refers to the group by a label with a number of the object's own,
+.Ldebug_macro12.  ld turns a reference to a dropped copy into one to the kept
+copy only if the symbols in both have the same names.  Otherwise it clears the
+reference, and gdb then reads all macros of the first object in the link there.
+Other assemblers write no such labels into the object.  RISC-V's writes every
+label that a relocation names, because linker relaxation may move it.
+"""
+
+import collections
+import os
+import re
+import struct
+import subprocess
+import sys
+
+ELF64_LITTLE_ENDIAN = b"\x7fELF\2\1"
+SHT_SYMTAB = 2
+SECTION = struct.Struct("<IIQQQQIIQQ")
+Section = collections.namedtuple("Section", "name type flags address offset size link info alignment entry_size")
+SYMBOL_NAME = struct.Struct("<I20x")
+# The label of the object's own macro unit, which every object with macros has.
+ONE_NAME = b"\0.Ldebug_macro0\0"
+LABELS = re.compile(rb"\0\.Ldebug_macro[0-9]+(?=\0)")
+
+
+def sections(elf):
+    (table,) = struct.unpack_from("<Q", elf, 40)
+    (count,) = struct.unpack_from("<H", elf, 60)
+    # The header has no room for 0xff00 sections and more: section 0 counts them.
+    count = count or Section._make(SECTION.unpack_from(elf, table)).size
+    return [Section._make(SECTION.unpack_from(elf, table + i * SECTION.size)) for i in range(count)]
+
+
+def share_label(path):
+    with open(path, "r+b") as f:
+        elf = f.read()
+        if not elf.startswith(ELF64_LITTLE_ENDIAN):
+            return
+        found = sections(elf)
+        symtab = next(s for s in found if s.type == SHT_SYMTAB)
+        strtab = found[symtab.link]
+        names = elf[strtab.offset : strtab.offset + strtab.size]
+        one = names.find(ONE_NAME) + 1
+        if not one:
+            return
+        labels = {m.start() + 1 for m in LABELS.finditer(names)}
+        symbols = bytearray(elf[symtab.offset : symtab.offset + symtab.size])
+        for i, (name,) in enumerate(SYMBOL_NAME.iter_unpack(symbols)):
+            if name in labels:
+                struct.pack_into("<I", symbols, i * SYMBOL_NAME.size, one)
+        f.seek(symtab.offset)
+        f.write(symbols)
+
+
+def main():
+    gcc = os.environ["COLLECT_GCC"]  # gcc names itself to the programs it runs
+    real = subprocess.check_output([gcc, "-print-prog-name=as"], text=True).strip()
+    args = sys.argv[1:]
+    status = subprocess.call([real, *args])
+    if status:
+        sys.exit(status if status > 0 else 128 - status)
+    if "-o" in args and os.path.isfile(args[args.index("-o") + 1]):
+        share_label(args[args.index("-o") + 1])
+
+
+if __name__ == "__main__":
+    main()
