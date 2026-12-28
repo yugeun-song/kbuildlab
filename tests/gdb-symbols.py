@@ -1,10 +1,12 @@
 """lib/gdb-symbols.py, on a small program built here with -g3 and kept .L labels.
 
-The copy loses the labels and .debug_macro and nothing else, tools read it
-without a complaint, and it is written again only when the program changed.
+The copy loses the labels and nothing else, tools read it without a complaint, and
+it is written again only when the program changed.  Macros go too when ld lost
+references among them.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,7 @@ struct item { int id; struct item *next; };
 static int helper(struct item *i) { return i->next ? i->next->id : ANSWER; }
 int main(int argc, char **argv) { struct item a = { argc, 0 }; return helper(&a); }
 """
+LOST_REFERENCE = b"\x07\0\0\0\0"  # DW_MACRO_import of offset 0
 failed = 0
 
 
@@ -44,7 +47,8 @@ with tempfile.TemporaryDirectory() as d:
     with open(source, "w") as f:
         f.write(SOURCE)
     out("gcc", "-g3", "-O0", "-Wa,--keep-locals", "-Wl,--discard-none", "-Wl,--build-id", "-o", program, source)
-    out(sys.executable, TOOL, program, copy)
+    said = out(sys.executable, TOOL, program, copy).stdout
+    check(said == "", "nothing is said about macros that are intact", said)
 
     before, after = symbols(program), symbols(copy)
     labels = [s for s in before if s[-1].startswith(".L")]
@@ -52,10 +56,10 @@ with tempfile.TemporaryDirectory() as d:
     check(after == [s for s in before if s not in labels], "every other symbol is kept, in order")
 
     old, new = sections(program), sections(copy)
-    check(".debug_macro" in old and ".debug_macro" not in new, ".debug_macro is left out")
-    del old[".debug_macro"], old[".symtab"], new[".symtab"]
+    start, size = (int(new[".debug_macro"][n], 16) for n in (2, 3))
+    del old[".symtab"], new[".symtab"]
     check(old == new, "every other section keeps its place", "%s\n%s" % (old, new))
-    for name in (".text", ".debug_info", ".debug_line", ".note.gnu.build-id"):
+    for name in (".text", ".debug_info", ".debug_line", ".debug_macro", ".note.gnu.build-id"):
         dumps = [out("readelf", "-x", name, p).stdout for p in (program, copy)]
         check(dumps[0] == dumps[1], "%s has the same content" % name)
     warnings = out("readelf", "-aW", copy).stderr
@@ -73,6 +77,15 @@ with tempfile.TemporaryDirectory() as d:
         out(sys.executable, TOOL, program, other)
         same = open(other, "rb").read() == open(copy, "rb").read()
         check(same, "a copy on another filesystem is the same (%d, %d)" % (os.stat(d).st_dev, os.stat(shm).st_dev))
+
+    damaged, without = os.path.join(d, "damaged"), os.path.join(d, "without")
+    shutil.copy(program, damaged)
+    with open(damaged, "r+b") as f:
+        f.seek(start + size - len(LOST_REFERENCE))
+        f.write(LOST_REFERENCE)
+    for when in ("a new copy", "a current copy"):
+        said = out(sys.executable, TOOL, damaged, without).stdout
+        check("left out" in said and ".debug_macro" not in sections(without), "damaged macros go: " + when, said)
 
     bad = subprocess.run([sys.executable, TOOL, source, copy], capture_output=True, text=True)
     check(bad.returncode != 0 and "ELF64" in bad.stderr, "a file that is no ELF64 is refused", bad.stderr)

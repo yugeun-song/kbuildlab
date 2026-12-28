@@ -562,8 +562,7 @@ COMMANDS = [
         opts=[
             Opt("--no-bootbreak|--raw", "attach without running to _text (an already-booted guest)"),
             Opt("--bootbreak", "run to _text first (the default)"),
-            Opt("--kernel-scripts", "load the kernel's lx-* commands with --full-symbols too"),
-            Opt("--full-symbols", "read a riscv64 vmlinux with its macros and assembler labels (over 4 GB of memory)"),
+            Opt("--full-symbols", "read a riscv64 vmlinux with its assembler labels (over 3 GB of memory)"),
             Opt(
                 "--stop",
                 "where the attach stops: text, firmware, relocated or start_kernel",

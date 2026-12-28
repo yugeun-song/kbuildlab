@@ -41,8 +41,7 @@ kbuildlab run [tree] [options] [-- QEMU ARGS]
 kbuildlab attach [tree] [options] [-- GDB ARGS]
   --no-bootbreak|--raw       attach to an already-booted guest, no run-to-_text
   --stop text|firmware|relocated|start_kernel   where to stop (default text = head.S _text)
-  --kernel-scripts           load the kernel's lx-* commands with --full-symbols too
-  --full-symbols             read a riscv64 vmlinux with its macros and assembler labels
+  --full-symbols             read a riscv64 vmlinux with its assembler labels
   --port|-p N                attach by port; the tree comes from the guest's run state
   --list|-l                  list live guests and exit; never prompts
   --first                    with several matches take the lowest port (for scripts)
@@ -173,13 +172,13 @@ GDB cannot find makes it read nearly all debug information of the kernel: on an
 x86_64 v7.3, `ptype task_struct` ran for 82 seconds and took over 9 GB of memory.
 Without the cache it takes 1.2 seconds and under 1 GB, and GDB starts no slower.
 
-A riscv64 `vmlinux` takes GDB over 4 GB of memory: the assembler keeps its local
-labels there, about 24 million symbols, and GDB reads all macros of a source file
-with the file's first symbol. `attach` therefore gives GDB a copy without the
-labels and without `.debug_macro` (`lib/gdb-symbols.py`), written to
+A riscv64 `vmlinux` takes GDB over 3 GB of memory: the assembler keeps its local
+labels there, about 24 million symbols. `attach` therefore gives GDB a copy without
+the labels (`lib/gdb-symbols.py`), written to
 `~/.local/share/kbuildlab/trees/<ID>/gdb/` on the first attach after a build.
-Addresses, types, variables and lines are the same. Macros such as `PAGE_SIZE`
-are unknown to GDB in such a session. `--full-symbols` reads `vmlinux` itself.
+Addresses, types, variables, lines and macros are the same. `--full-symbols` reads
+`vmlinux` itself. In a kernel that was built without `lib/as-shim/as`, most macros
+are damaged. The copy leaves them out then, and `attach` says so.
 
 The kernel's `vmlinux-gdb.py` adds the `lx-*` commands. While it loads, it
 computes constants such as `(slab_flags_t)1`. GDB 18.1 looks for the typedef in
@@ -187,10 +186,8 @@ the current source file. When the typedef is not there, GDB reads the debug
 information of every source file that uses it: on an x86_64 v7.3, this one
 constant took 25 seconds and 3 GB of memory. `attach` therefore loads the scripts
 with `mm/slub.c` as the current source file (`lib/gdb-kernel-scripts.py`), which
-takes 1 second. With `--full-symbols`, `attach` leaves the scripts of a riscv64
-kernel out, because they take over 9 GB there; `--kernel-scripts` loads them. The
-`lx-dmesg` of a kernel before 4.7 needs Python 2, so `attach` brings its own for
-such a kernel.
+takes 1 second. The `lx-dmesg` of a kernel before 4.7 needs Python 2, so `attach`
+brings its own for such a kernel.
 
 On riscv64 any CPU can boot the kernel and is the kernel's CPU 0 then. `attach`
 gives the scripts the kernel's number, so `$lx_per_cpu(runqueues)` belongs to the

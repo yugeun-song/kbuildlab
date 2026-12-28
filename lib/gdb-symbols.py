@@ -4,10 +4,12 @@
 
 The assembler keeps its local labels (.L*) in a riscv64 object, because the
 linker still moves code there.  With -g3 debug information they are nearly all of
-the symbol table, 24 million entries, and gdb reads every entry.  gdb also reads
-all macros of a compilation unit with the unit's first symbol, over 1 GB for one
-file.  The copy leaves out both.  Addresses, types, variables, lines and the build
-ID are the same.
+the symbol table, 24 million entries, and gdb reads every entry.  The copy leaves
+them out.  Addresses, types, variables, lines and the build ID are the same.
+
+The macros stay, unless ld lost references among them, as it does without
+lib/as-shim/as.  gdb then reads over 1 GB of wrong macros for one source file.  The
+copy leaves such macros out, and a line on stdout says so.
 
 The copy has vmlinux's size and modification time, which is how the next call
 knows that it is current.
@@ -26,7 +28,10 @@ NAME, TYPE, _FLAGS, _ADDR, OFFSET, SIZE, LINK, INFO, _ALIGN, _ENTSIZE = range(10
 SHT_NULL, SHT_SYMTAB, SHT_SYMTAB_SHNDX = 0, 2, 18
 SYMBOL_SIZE = 24  # Elf64_Sym; its first 4 bytes are the name's offset
 SYMBOLS_AT_ONCE = 1 << 20
-LEFT_OUT = b".debug_macro"
+MACROS = b".debug_macro"
+# DW_MACRO_import of the unit at offset 0.  That unit holds what one source file
+# defines, and no other file refers to it: ld writes 0 where it lost a reference.
+LOST_REFERENCE = b"\x07\0\0\0\0"
 
 
 def is_current(vmlinux, copy):
@@ -35,7 +40,8 @@ def is_current(vmlinux, copy):
     except FileNotFoundError:
         return False
     want = os.stat(vmlinux)
-    return (have.st_size, have.st_mtime_ns) == (want.st_size, want.st_mtime_ns)
+    written_by_this = have.st_ctime_ns > os.stat(__file__).st_mtime_ns
+    return written_by_this and (have.st_size, have.st_mtime_ns) == (want.st_size, want.st_mtime_ns)
 
 
 def read_at(f, offset, size):
@@ -79,7 +85,8 @@ def write_symbols(src, dst, symtab, names):
     symtab[INFO] = kept_local
 
 
-def write_copy(src, dst):
+def read_sections(src):
+    """The offset of the section headers, the headers, and the sections' names."""
     head = read_at(src, 0, 64)
     if head[:6] != b"\x7fELF\x02\x01":
         raise ValueError("not a little-endian ELF64 file")
@@ -89,33 +96,42 @@ def write_copy(src, dst):
         raise ValueError("its section headers have %d bytes, not %d" % (entry_size, HEADER.size))
 
     headers = [list(h) for h in HEADER.iter_unpack(read_at(src, table, count * HEADER.size))]
-    section_names = read_at(src, headers[names_index][OFFSET], headers[names_index][SIZE])
+    strings = read_at(src, headers[names_index][OFFSET], headers[names_index][SIZE])
+    return table, headers, [strings[h[NAME] :].split(b"\0", 1)[0] for h in headers]
+
+
+def has_macros(path):
+    with open(path, "rb") as f:
+        return MACROS in read_sections(f)[2]
+
+
+def write_copy(src, dst):
+    table, headers, names = read_sections(src)
     symtabs = [h for h in headers if h[TYPE] == SHT_SYMTAB]
     if len(symtabs) != 1 or any(h[TYPE] == SHT_SYMTAB_SHNDX for h in headers):
         raise ValueError("it does not have exactly one plain symbol table")
     symtab = symtabs[0]
-    macros = [h for h in headers if section_names[h[NAME] :].split(b"\0", 1)[0] == LEFT_OUT]
+    macros = [h for h, name in zip(headers, names) if name == MACROS]
+    broken = [h for h in macros if LOST_REFERENCE in read_at(src, h[OFFSET], h[SIZE])]
 
     # What is not copied stays a hole, so no other section moves.
     size = os.fstat(src.fileno()).st_size
     dst.truncate(size)
     start = 0
-    for hole in sorted([symtab, *macros], key=lambda h: h[OFFSET]):
+    for hole in sorted([symtab, *broken], key=lambda h: h[OFFSET]):
         copy_range(src, dst, start, hole[OFFSET])
         start = hole[OFFSET] + hole[SIZE]
     copy_range(src, dst, start, size)
 
     strings = headers[symtab[LINK]]
     write_symbols(src, dst, symtab, read_at(src, strings[OFFSET], strings[SIZE]))
-    for h in macros:
+    for h in broken:
         h[:] = [SHT_NULL] * len(h)
     dst.seek(table)
     dst.write(b"".join(HEADER.pack(*h) for h in headers))
 
 
-def main(vmlinux, copy):
-    if is_current(vmlinux, copy):
-        return
+def write_new(vmlinux, copy):
     directory = os.path.dirname(copy)
     os.makedirs(directory, exist_ok=True)
     # Renamed when complete: a gdb that has the old copy open keeps it.
@@ -133,6 +149,13 @@ def main(vmlinux, copy):
         except BaseException:
             os.unlink(dst.name)
             raise
+
+
+def main(vmlinux, copy):
+    if not is_current(vmlinux, copy):
+        write_new(vmlinux, copy)
+    if has_macros(vmlinux) and not has_macros(copy):
+        print("left out, because ld lost references among them; a kernel that is built now keeps them")
 
 
 if __name__ == "__main__":

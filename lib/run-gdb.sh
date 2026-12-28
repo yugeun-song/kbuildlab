@@ -19,7 +19,6 @@ LIST=0
 FIRST=0
 JSON=0
 FW_RELOCATED=0
-KERNEL_SCRIPTS=0
 FULL_SYMBOLS=0
 declare -a REST=() PASS=()
 _usage() {
@@ -29,9 +28,8 @@ kbuildlab attach [TREE] [options] [-- GDB ARGS]
 
   --no-bootbreak|--raw   attach without running to _text (already-booted guest)
   --stop WHERE           text (default) | firmware | relocated | start_kernel
-  --kernel-scripts       load the kernel's lx-* commands with --full-symbols too
-  --full-symbols         read a riscv64 vmlinux itself, with its macros and assembler
-                         labels: over 4 GB of memory (default: a copy without them)
+  --full-symbols         read a riscv64 vmlinux itself, with its assembler labels:
+                         over 3 GB of memory (default: a copy without them)
   --port|-p N            attach by gdb port; the tree is recovered from the
                          guest's own run state, so TREE may be omitted
   --list|-l              list live guests and exit; never prompts
@@ -84,10 +82,6 @@ while [[ $# -gt 0 ]]; do
             ;; # attach raw (no run-to-_text)
         --bootbreak)
             BOOTBREAK=1
-            shift
-            ;;
-        --kernel-scripts)
-            KERNEL_SCRIPTS=1
             shift
             ;;
         --full-symbols)
@@ -227,7 +221,6 @@ _unmoved="symbols      at their link addresses, where this kernel does not run: 
 # and the --json session the editor starts gdb from.
 if grep -qx 'CONFIG_CC_IS_CLANG=y' "$src/.config" 2>/dev/null; then
     _label="$(kbl_tree_label "$tree")"
-    [[ $KERNEL_SCRIPTS -eq 0 ]] || die "attach --kernel-scripts requires GDB; $_label attaches with LLDB"
     [[ $JSON -eq 0 ]] || die "attach --json describes a gdb session, and $_label is built with clang,
        which attaches with LLDB; the editor's adapter has no LLDB session yet"
     [[ $FW_RELOCATED -eq 0 ]] \
@@ -298,15 +291,16 @@ else
     gdb="$(kbl_gdb "$arch")" || exit 1
 fi
 
-# A riscv64 vmlinux takes gdb over 4 GB, so gdb gets a copy without the two parts
-# that cost it (lib/gdb-symbols.py).  The kernel's gdb scripts are found from the
+# A riscv64 vmlinux takes gdb over 3 GB, so gdb gets a copy without the labels that
+# cost it (lib/gdb-symbols.py).  The kernel's gdb scripts are found from the
 # directory of the file gdb loads, so links beside the copy lead to them.
 if [[ "$arch" == riscv64 && $FULL_SYMBOLS -eq 0 ]]; then
     _symdir="$(kbl_tree_data "$tree")/gdb"
-    say "symbols      $_symdir/vmlinux, without macros and assembler labels (--full-symbols keeps them)"
-    _why="$(python3 "$KBL_REPO/lib/gdb-symbols.py" "$vmlinux" "$_symdir/vmlinux" 2>&1)" \
-        || die "attach: the copy of vmlinux for gdb could not be written: $_why
-       --full-symbols reads vmlinux itself, which takes over 4 GB of memory"
+    say "symbols      $_symdir/vmlinux, without assembler labels (--full-symbols keeps them)"
+    _macros="$(python3 "$KBL_REPO/lib/gdb-symbols.py" "$vmlinux" "$_symdir/vmlinux" 2>&1)" \
+        || die "attach: the copy of vmlinux for gdb could not be written: $_macros
+       --full-symbols reads vmlinux itself, which takes over 3 GB of memory"
+    [[ -z "$_macros" ]] || say "macros       $_macros"
     ln -sfn "$src/scripts" "$_symdir/scripts" && ln -sfn "$src/vmlinux-gdb.py" "$_symdir/vmlinux-gdb.py" \
         || die "attach: the links to the kernel's gdb scripts could not be made in $_symdir"
     vmlinux="$_symdir/vmlinux"
@@ -540,10 +534,7 @@ fi
 # added to any init file.
 declare -a IEX=("set pagination off" "add-auto-load-safe-path $src" "cd $src"
     "set logging file $PWD/gdb.txt")
-if [[ "$arch" == riscv64 && $FULL_SYMBOLS -eq 1 && $KERNEL_SCRIPTS -eq 0 ]]; then
-    IEX+=("set auto-load python-scripts off")
-    say "lx commands  off: with --full-symbols they take over 9 GB of memory (--kernel-scripts loads them)"
-elif [[ -f "$src/vmlinux-gdb.py" ]]; then
+if [[ -f "$src/vmlinux-gdb.py" ]]; then
     _scripts="kernel-scripts $vmlinux"
     read -r -a _ext <<<"$(kbl_tree_get "$tree" EXT_MODULES)"
     for _d in ${_ext[@]+"${_ext[@]}"}; do _scripts+=" $(kbl_tree_path "$tree" "$_d")"; done
