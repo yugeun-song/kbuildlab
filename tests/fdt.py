@@ -421,6 +421,20 @@ def leaving_out(tmp):
             status = fdt.main(["without", whole, out, place])
         check(status == 2, "%r names no property" % place)
 
+    fresh = os.path.join(tmp, "fresh.dtb")
+    for source, stated in ((whole, "states a seed"), (out, "states none")):
+        if source == out:
+            fdt.main(["without", whole, out, "/chosen:kaslr-seed"])
+        seeds = set()
+        for _ in range(2):
+            status = fdt.main(["reseed", source, fresh])
+            seeds.add(fdt.load(fresh).node("/chosen").props["kaslr-seed"])
+        lines = [line for line in fdt.diff(fdt.load(source), fdt.load(fresh)) if "/chosen kaslr-seed" not in line]
+        check(
+            status == 0 and lines == [], "reseed changes nothing but the seed of a tree that %s: %s" % (stated, lines)
+        )
+        check(len(seeds) == 2 and {len(seed) for seed in seeds} == {8}, "reseed makes another seed each time")
+
 
 THIRD = (
     'cpu@2 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <2>; enable-method = "psci"; status = "fail"; };'

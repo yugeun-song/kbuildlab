@@ -22,6 +22,7 @@ fdt.py prop FILE PATH NAME     one property's value; status 1 when it is not the
 fdt.py without FILE OUT PATH:NAME...
                                write as OUT the tree FILE without these properties; one that is
                                not there is passed over
+fdt.py reseed FILE OUT         write as OUT the tree FILE with a new seed for the kernel's KASLR
 fdt.py image-size IMAGE        the memory a Linux Image header says the kernel occupies
 """
 
@@ -39,7 +40,9 @@ from treeinfo import c  # noqa: E402
 MAGIC = 0xD00DFEED
 HEADER = 40
 BEGIN_NODE, END_NODE, PROP, NOP, END = 1, 2, 3, 4, 9
-SEEDS = {("/chosen", "kaslr-seed"), ("/chosen", "rng-seed")}
+KASLR_SEED = ("/chosen", "kaslr-seed")
+KASLR_SEED_SIZE = 8
+SEEDS = {KASLR_SEED, ("/chosen", "rng-seed")}
 OWN = ("/chosen", "/aliases", "/__symbols__", "/__fixups__", "/__local_fixups__")
 RESERVED = "/reserved-memory"
 IMAGE_MAGICS = (b"ARM\x64", b"RSC\x05")
@@ -643,6 +646,17 @@ def leave_out(tree, places):
     return made
 
 
+def reseed(tree):
+    made = Tree(_copy(tree.root), list(tree.reserve), dict(tree.header))
+    path, name = KASLR_SEED
+    node = made.node(path)
+    if node is None:
+        node = Node(path.lstrip("/"), made.root)
+        made.root.children.append(node)
+    node.props[name] = os.urandom(KASLR_SEED_SIZE)
+    return made
+
+
 def agrees(base, own, loads=(), iommus=False):
     out, added = [], []
 
@@ -1046,6 +1060,9 @@ def main(argv):
             return 0
         if cmd == "without" and len(args) >= 3:
             save(leave_out(load(args[0]), args[2:]), args[1])
+            return 0
+        if cmd == "reseed" and len(args) == 2:
+            save(reseed(load(args[0])), args[1])
             return 0
         if cmd == "prop" and len(args) == 3:
             node = load(args[0]).node(args[1])

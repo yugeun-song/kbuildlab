@@ -749,6 +749,15 @@ USAGE
             || die "$_dt_src changed since $_dtb was built from it
        kbuildlab dt apply $(kbl_tree_label "$tree") builds and attaches the source; --no-dtb boots without the tree's own for one run"
     fi
+    # With KASLR, arm64 and riscv64 kernels read a seed from their device tree.  A tree's own
+    # states the same one in every run, and a board's states none.
+    _seeddtb=""
+    _seeded() { # _seeded DTB: $_seeddtb is the tree to hand on in this run
+        _seeddtb="$1"
+        [[ $KASLR -eq 1 && -z "$PROBE" ]] || return 0
+        _seeddtb="$_work/seeded.dtb"
+        _dt reseed "$1" "$_seeddtb" || die "cannot give $1 a seed for KASLR"
+    }
     if [[ -n "$_dtb" ]]; then
         _dt check "$_dtb" || die "$_dtb is not a well-formed device tree blob"
         [[ "$BOOT" != uefi ]] || die "a uefi boot takes no device tree from kbuildlab ($_dtb): pass --no-dtb, or boot direct or uboot"
@@ -1100,14 +1109,18 @@ USAGE
 $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_DIR elsewhere."
     }
     _bdisk=""
-    _bvirt="" # the disk the boot reads first, and its virtio device
+    _bvirt=""  # the disk the boot reads first, and its virtio device
+    _usedtb="" # the device tree of a direct boot, unless qemu makes it
     case "$BOOT" in
         direct)
             CMD+=(-kernel "$image")
             [[ -n "$PROBE" ]] || CMD+=(-append "$append")
             [[ -n "$INITRD" ]] && CMD+=(-initrd "$INITRD")
             _usedtb="${_dtb:-$_bdthand}"
-            [[ -n "$_usedtb" ]] && CMD+=(-dtb "$_usedtb")
+            if [[ -n "$_usedtb" ]]; then
+                _seeded "$_usedtb"
+                CMD+=(-dtb "$_seeddtb")
+            fi
             if [[ "$ROOT" == disk ]]; then
                 _bdisk="$_sdboot"
                 _bvirt="virtio-blk-pci"
@@ -1191,7 +1204,10 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
                 _dtroom=$((_ramb + _membytes - _fa))
             fi
             if [[ -n "$_dtb" ]]; then
-                _dsz="$(stat -c%s "$_dtb")"
+                _seeddtb="$_dtb"
+                # The firmware adds a seed at every boot to a tree that states none.
+                ! _dt prop "$_dtb" /chosen kaslr-seed >/dev/null || _seeded "$_dtb"
+                _dsz="$(stat -c%s "$_seeddtb")"
                 _pad="$(sed -n 's/^CONFIG_SYS_FDT_PAD=//p' "$_fwcfg" 2>/dev/null | head -1)"
                 [[ "$_pad" =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] && _dsz=$((_dsz + _pad))
                 _ksz="$(_dt image-size "$image")" || _ksz="$(stat -c%s "$image")"
@@ -1302,9 +1318,9 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
                     mdel -i "$_fat" ::/rootfs.cpio.gz >/dev/null 2>&1 || true
                 fi
                 if [[ -n "$_dtb" ]]; then
-                    mcopy -o -i "$_fat" "$_dtb" "::/$_dtname" \
+                    mcopy -o -i "$_fat" "$_seeddtb" "::/$_dtname" \
                         || die "could not write $_dtb into $_bdisk -- $_bfull"
-                    mcopy -i "$_fat" "::/$_dtname" - 2>/dev/null | cmp -s - "$_dtb" \
+                    mcopy -i "$_fat" "::/$_dtname" - 2>/dev/null | cmp -s - "$_seeddtb" \
                         || die "$_bdisk does not hold $_dtb as it was written: /$_dtname reads back different"
                 else
                     mdel -i "$_fat" "::/$_dtname" >/dev/null 2>&1 || true
@@ -1519,6 +1535,10 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     # x86 to 4-level and "sv48=off,sv57=off" pins riscv to Sv39 -- no kernel rebuild.
     cpu_paging="$(kbl_tree_get "$tree" CPU_PAGING)"
     [[ -n "$cpu" && -n "$cpu_paging" ]] && cpu="${cpu},${cpu_paging}"
+    # A riscv64 kernel first asks the CPU for the seed of its KASLR (Zkr).  In a direct boot
+    # nothing else has one: no firmware adds it, and QEMU refuses its own device tree with a
+    # seed added when the machine has the IOMMU (FDT_ERR_EXISTS).
+    [[ -n "$cpu" && $KASLR -eq 1 && "$arch:$BOOT:$_usedtb" == riscv64:direct: ]] && cpu="${cpu},zkr=on"
     [[ -n "$cpu" ]] && CMD+=(-cpu "$cpu")
     [[ $use_kvm -eq 1 ]] && CMD+=(-enable-kvm)
     # Where the gdbstub listens.  `-gdb tcp::N` binds 0.0.0.0 AND [::], and a gdbstub
@@ -1756,6 +1776,13 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
        and attaches it; --no-iommu boots without the IOMMU"
         rm -f "$_dtmp" "$_dtmp.err"
         _dtmp=""
+    fi
+    # The tree that QEMU makes for a board states no seed either.
+    if [[ -n "$board" && "$arch" != x86_64 && -z "$_usedtb" && $KASLR -eq 1 && -z "$PROBE" ]]; then
+        _dumpdtb "$_work/board.dtb" \
+            || die "qemu does not start with this run's command line: $(cat "$_work/board.dtb.err" 2>/dev/null)"
+        _seeded "$_work/board.dtb"
+        CMD+=(-dtb "$_seeddtb")
     fi
 
     # Record this run so `attach` (and through it an editor's adapter) can match
