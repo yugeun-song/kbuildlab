@@ -188,7 +188,9 @@ information of every source file that uses it: on an x86_64 v7.3, this one
 constant took 25 seconds and 3 GB of memory. `attach` therefore loads the scripts
 with `mm/slub.c` as the current source file (`lib/gdb-kernel-scripts.py`), which
 takes 1 second. With `--full-symbols`, `attach` leaves the scripts of a riscv64
-kernel out, because they take over 9 GB there; `--kernel-scripts` loads them.
+kernel out, because they take over 9 GB there; `--kernel-scripts` loads them. The
+`lx-dmesg` of a kernel before 4.7 needs Python 2, so `attach` brings its own for
+such a kernel.
 
 A typedef that you type at a stop in assembler code, such as the kernel's first
 instruction, starts the same search: `print (u64)1` took 86 seconds and 7.5 GB

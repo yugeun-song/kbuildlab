@@ -22,6 +22,19 @@ int main(void) { return start_kernel(1); }
 typedef unsigned slab_flags_t;
 slab_flags_t kmem_cache_free(slab_flags_t flags) { return flags + 1; }
 """,
+    # A log that has wrapped: the oldest record is the second one here.
+    "printk.c": """
+struct printk_log { unsigned long long ts_nsec; unsigned short len, text_len, dict_len; };
+static struct {
+    struct printk_log newest; char newest_text[16];
+    struct printk_log gone; char gone_text[16];
+    struct printk_log oldest; char oldest_text[16];
+    struct printk_log end;
+} log = {{2500000000, 32, 6}, "newest", {0, 32, 4}, "gone", {1000000000, 32, 10}, "oldest\\none"};
+static char *log_buf = (char *)&log;
+static unsigned log_buf_len = sizeof(log), log_first_idx = 64, log_next_idx = 32;
+unsigned printk(void) { return log_buf[log_first_idx] + log_buf_len + log_next_idx; }
+""",
 }
 SCRIPTS = """
 import os
@@ -85,6 +98,14 @@ with tempfile.TemporaryDirectory() as d:
     check("Current source file is main.c" in text, "the current source file is then start_kernel's", text)
     text = session(d, program, after=["help lx-symbols"])
     check("EXT_MODULES" in text, "lx-symbols is kbuildlab's", text)
+
+    text = session(d, program, before=["set debuginfod enabled off"], after=["break start_kernel", "run", "lx-dmesg"])
+    log = [line for line in text.splitlines() if line.startswith("[ ")]
+    check(
+        log == ["[    1.000000] oldest", "[    1.000000] one", "[    2.500000] newest"],
+        "lx-dmesg reads the log of an old kernel",
+        text,
+    )
 
     text = session(d, program, before=["set auto-load python-scripts off"])
     check("scripts:" not in text, "a gdb that is told to load no scripts loads none", text)
