@@ -17,9 +17,10 @@ x86_64.
 - Each file in `tests/` is a standalone script, and no runner exists. Run
   one as `python3 -B tests/NAME.py`. `guest.py`, `gdb-guest.py`, `drgn-guest.py`,
   `dt-guest.py`, `subsystems-guest.py` and `run-refusals.py` take a registered tree
-  and start QEMU; the others start no guest. After a change to `presets/soft` or to
-  the trim, run `subsystems-guest.py` on a tree of each architecture: a symbol that
-  is on is not yet a subsystem that works.
+  and start QEMU. `run-devices.py` takes one of x86_64 and starts no guest, like the
+  others. After a change to `presets/soft`, to the trim or to the devices of a plain
+  run, run `subsystems-guest.py` on a tree of each architecture: a symbol that is on
+  is not yet a subsystem that works.
 - `lib/cli.py` describes every command's options for `--help` and Tab
   completion. When you add or change an option, change `lib/cli.py` too:
   `tests/cli.py` fails while it and the parsing code disagree.

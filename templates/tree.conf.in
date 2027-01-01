@@ -100,13 +100,13 @@ KCFLAGS=-g3
 # do_ni_syscall answers each one with a full register dump to the console.
 # CMDLINE_EXTRA=GLIBC_TUNABLES=glibc.pthread.rseq=0
 
-# --- emulated controllers ------------------------------------------------------
-# EMULATE=1 makes `kbuildlab run` attach, unless told otherwise, the controllers
-# QEMU emulates that presets/soft builds drivers for: NVMe, virtio-scsi and USB
-# disks backed by nothing on the host, USB and virtio input, virtio-gpu, virtio
-# sound, virtio crypto/balloon/console, and a CTU CAN FD whose two channels share
-# one bus.
-# --emulate and --no-emulate decide for one run.
+# --- emulated devices ----------------------------------------------------------
+# `kbuildlab run` attaches what the subsystems of presets/soft work on: NVMe,
+# virtio-scsi and USB disks backed by nothing on the host, USB and virtio input,
+# virtio-gpu, virtio sound, virtio crypto/balloon/console, a CTU CAN FD whose two
+# channels share one bus, edu, igb, an NVMe disk with SR-IOV and zones, an empty
+# hotplug port and, on x86_64, virtio-mem, virtio-pmem and CXL memory.
+# EMULATE=0 leaves them all out; --emulate and --no-emulate decide for one run.
 # EMULATE=1
 
 # --- a guest that boots like a device ----------------------------------------

@@ -34,7 +34,7 @@ openSUSE.
 
 **Assumed host tools:** Linux with `/proc`, bash 4.4, GNU coreutils, Python
 3.12, git, one of podman/docker/nerdctl, QEMU for each target (8.0 for
-riscv64's paging properties, 8.2 for `--emulate`'s virtio sound), and a gdb
+riscv64's paging properties, 8.2 for every emulated device), and a gdb
 with working Python support. If any requirement is missing, kbuildlab stops and
 names the missing tool.
 
@@ -196,9 +196,10 @@ scripts/drgn/ops.py       drgn helper to resolve handler table slots in guest me
 completions/              bash, zsh, and fish completions (kbuildlab.bash, _kbuildlab, kbuildlab.fish)
 lab/                      recorded tree configs, fragments, and workspace scripts
 tests/                    standalone test scripts covering tree.conf, cli.py, tag view, clangd,
-                          build outputs, stamps, drivers.py, fdt.py, dt/firmware refusals, rm/prune,
-                          completions, live guest runs (guest.py, gdb-guest.py, dt-guest.py,
-                          subsystems-guest.py), and formatting/English (style.py)
+                          build outputs, stamps, drivers.py, fdt.py, dt/firmware refusals,
+                          a run's devices (run-devices.py), rm/prune, completions, live guest
+                          runs (guest.py, gdb-guest.py, dt-guest.py, subsystems-guest.py), and
+                          formatting/English (style.py)
 ```
 
 Shell scripts compose commands and manage their processes. Python code parses

@@ -158,7 +158,8 @@ settings consumed by commands:
 - Boot and firmware: `BOOT`, `INITRD`, `PERSIST`, `EMULATE`, `BOOTDISK`,
   `OVMF_CODE`, `OVMF_VARS`, `UEFI_ENTRY`. When `OVMF_CODE`/`OVMF_VARS` are
   unset, kbuildlab selects the OVMF image listed in QEMU's firmware descriptors
-  for the machine.
+  for the machine. `EMULATE=0` leaves the emulated devices out of `run`, which has
+  them by default.
 - Debugging and command line: `GDB` selects a specific gdb binary instead of
   the first working candidate. `CMDLINE_EXTRA` appends kernel command-line
   words in every boot mode. `GDB_BIND` sets the gdbstub bind address (default

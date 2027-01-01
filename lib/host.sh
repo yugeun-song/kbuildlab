@@ -38,8 +38,8 @@ cmd_doctor() {
         rc=1
     fi
     # The floors are what kbuildlab passes to qemu: riscv's sv39/sv48/sv57 CPU
-    # properties (CPU_PAGING) arrived in 8.0, and virtio-sound-pci, which
-    # --emulate attaches, in 8.2.
+    # properties (CPU_PAGING) arrived in 8.0.  What `run` attaches beside that it
+    # leaves out of an older one; 8.2, with virtio-sound-pci, has all of it.
     _vge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
     for a in x86_64 arm64 riscv64; do
         case "$a" in arm64) q=qemu-system-aarch64 ;; *) q="qemu-system-$a" ;; esac
@@ -52,7 +52,7 @@ cmd_doctor() {
                 bad "$q $v -- 8.0 or newer is needed (the sv48/sv57 CPU properties)"
                 rc=1
             elif ! _vge "$v" 8.2; then
-                ok "$q $v ${KBL_D}(--emulate needs 8.2: virtio-sound-pci)${KBL_0}"
+                ok "$q $v ${KBL_D}(before 8.2 some emulated devices are missing)${KBL_0}"
             else ok "$q $v"; fi
         else
             bad "$q missing$(kbl_pkg_hint "$q")"

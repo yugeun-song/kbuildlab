@@ -20,9 +20,9 @@ kbuildlab run [tree] [options] [-- QEMU ARGS]
   --net | --no-net           user NIC with an ssh forward (default on); --ssh-port N
                              (default: the tree's SSH_PORT, else 2222)
   --persist | --no-persist   attach the tree's writable /persist disk
-  --emulate | --no-emulate   attach emulated controllers for the soft presets' drivers
-                             (NVMe, virtio-scsi, USB, input, GPU, sound, CAN, ...;
-                             default: the tree's EMULATE)
+  --emulate | --no-emulate   attach the devices that the soft presets' subsystems work on
+                             ("The devices of a plain run", below; default: the tree's
+                             EMULATE, else attached; not on a --board)
   --pcie-device SPEC         a qemu -device SPEC behind a PCIe root port of its own,
                              repeatable (after the tree's PCIE_DEVICES)
   --iommu | --no-iommu       DMA through the machine's IOMMU (default: the tree's IOMMU)
@@ -165,6 +165,44 @@ than kbuildlab; they take a tree ID and query `kbuildlab inspect` for paths.
 `lab/workspace/` keeps copies of those scripts, and `init --restore` puts them
 back. Without the required disk image, a firmware boot stops and names the
 missing disk.
+
+### The devices of a plain run
+
+`kbuildlab run TREE` needs no option for the devices that the soft presets'
+subsystems work on. It prints them under `emulate`, and under `without` what this
+QEMU, kernel or machine cannot have, with the reason. `--no-emulate`, or
+`EMULATE=0` in `tree.conf`, leaves them all out.
+
+| Device | What it is for |
+| --- | --- |
+| NVMe, virtio-scsi, USB, virtio input, GPU, sound, crypto, balloon and console, CAN x2 | each has its real driver bound; the disks read zeros and forget writes |
+| `edu` (`1234:11e8`) | MMIO, interrupts and DMA without a driver: for your own, or for VFIO ("A device to write a driver for", below) |
+| `igb` (`8086:10c9`) | a network card with SR-IOV, on the segment of `LAN_NICS`; `DRIVERS=guest` builds no driver for it (`CONFIG_IGB=m` in a fragment does) |
+| NVMe with serial `kblsriov` | two virtual functions (`echo 2 > /sys/class/nvme/nvmeN/device/sriov_numvfs`) and a zoned namespace |
+| a free hotplug port | `device_add edu,bus=kblhotplug,id=mine` and `device_del mine` in QEMU's monitor (Ctrl-A C) |
+| virtio-mem | `qom-set kblvmem requested-size 1G` in the monitor plugs memory in; `echo online > /sys/devices/system/memory/auto_online_blocks` in the guest first puts it to use |
+| virtio-pmem | the one `/dev/pmemN`, 256 MiB; it lasts as long as the guest |
+| CXL | a type 3 device with 512 MiB of volatile memory behind a host bridge, in `/sys/bus/cxl/devices` |
+
+The machine's IOMMU is on beside them with `IOMMU=1`, which every template has.
+Three things are not in a plain run of every architecture:
+
+- virtio-mem on arm64 needs room above the RAM, which moves the PCI windows that
+  a device tree of the tree's own states: `run TREE --no-dtb --mem
+  4G,slots=4,maxmem=12G`.
+- CXL is there on x86_64 only, because Linux finds its host bridge by ACPI and
+  arm64 boots with a device tree. QEMU has no virtio-pmem for arm64, and neither
+  virtio-mem, virtio-pmem nor CXL for riscv64.
+- virtio-iommu would stand in place of the machine's IOMMU: `run TREE --no-iommu
+  --no-dtb -- -device virtio-iommu-pci`.
+
+Linux gives the CXL window a NUMA node of its own, and the driver of virtio-crypto
+refuses a device without a node once there are two. `run` therefore puts
+virtio-crypto below the CXL host bridge, which is at node 0.
+
+With several NVMe controllers, the number of a disk differs from boot to boot,
+because Linux probes them in parallel. The root file system and `/persist` do not
+depend on it; `lsblk -o NAME,SERIAL` tells which disk is which.
 
 ### Breakpoints and watchpoints
 
@@ -464,9 +502,10 @@ kbuildlab drivers why SYMBOL [TREE]          why one driver is built or not
 
 `drivers scan` builds every driver and boots every machine the tree runs on:
 
-- the tree's own machine with every `--emulate` controller and, where supported
-  by the machine and `.config`, its IOMMU (plus one extra boot without the
-  tree's custom device tree when that tree describes no IOMMU);
+- the tree's own machine with every `--emulate` device but `igb` (whose driver
+  would then be built) and, where supported by the machine and `.config`, its
+  IOMMU (plus one extra boot without the tree's custom device tree when that tree
+  describes no IOMMU);
 - every board whose `KCONFIG` symbols are enabled in `.config`.
 
 `drgn` inspects each guest's driver core through QEMU's monitor. Each bound
@@ -562,10 +601,10 @@ when a Kconfig, Makefile, Kbuild file, `scripts/`, or either `.config` changes.
 
 `PCIE_DEVICES` in `tree.conf` (or `run --pcie-device SPEC`) places each QEMU
 `-device` specification behind its own PCIe root port. QEMU's `edu` device,
-which has no Linux driver, is a good starting target: it exposes a 1 MiB MMIO
-BAR, INTx or MSI interrupts, and a DMA engine between guest RAM and a 4 KiB
-buffer that honors `dma_mask` (28 bits by default, or overridden as
-`edu,dma_mask=0xffffffff`).
+which has no Linux driver, is a good starting target, and every plain `run` has
+one: it exposes a 1 MiB MMIO BAR, INTx or MSI interrupts, and a DMA engine between
+guest RAM and a 4 KiB buffer that honors `dma_mask` (28 bits by default). An `edu`
+of your own, such as `PCIE_DEVICES=edu,dma_mask=0xffffffff`, takes its place.
 
 Machines enable an IOMMU by default (`IOMMU=1` in every arch template; set
 `IOMMU=0` or pass `run --no-iommu` to disable):
@@ -611,7 +650,7 @@ stage the modules into the tree's module archive so `modprobe` finds them on
 the next boot.
 
 ```sh
-kbuildlab set afce PCIE_DEVICES=edu EXT_MODULES=~/drivers/edu
+kbuildlab set afce EXT_MODULES=~/drivers/edu
 kbuildlab build afce --ext-only && kbuildlab run afce --run
 ```
 

@@ -134,7 +134,7 @@ _drv_boot() { # _drv_boot TREE OUT NAME WALK OPTION...: boot one profile
     shift 4
     src="$(kbl_tree_src "$tree")" || exit 1
     say "booting      $(kbl_tree_label "$tree") on $name ($*)"
-    python3 "$KBL_REPO/lib/drvlive.py" boot --tree "$tree" --qmp-port 0 --vmlinux "$src/vmlinux" \
+    KBL_DRIVERS_BOOT=1 python3 "$KBL_REPO/lib/drvlive.py" boot --tree "$tree" --qmp-port 0 --vmlinux "$src/vmlinux" \
         --bound "$out/$name.bound" --log "$out/$name.console" ${walk:+--walk "$out/$name.walk.json"} -- "$@"
 }
 

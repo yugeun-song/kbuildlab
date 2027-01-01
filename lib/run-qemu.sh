@@ -78,11 +78,13 @@ kbuildlab run [TREE] [options] [-- QEMU ARGS]
   --ssh-port N       host port forwarded to guest :22 (default: the tree's
                      SSH_PORT, else 2222; a busy default moves on)
   --persist|--no-persist   attach the tree's writable disk (default: tree PERSIST)
-  --emulate|--no-emulate   attach the emulated controllers the soft presets build
-                     drivers for: NVMe, virtio-scsi and USB disks, USB and
-                     virtio input, virtio-gpu, virtio sound, virtio
-                     crypto/balloon/console, and a CTU CAN FD whose two
-                     channels share one bus (default: the tree's EMULATE)
+  --emulate|--no-emulate   attach what the soft presets turn on has to work with:
+                     NVMe, virtio-scsi and USB disks, USB and virtio input,
+                     virtio-gpu, virtio sound, virtio crypto/balloon/console, a
+                     CTU CAN FD whose two channels share one bus, edu, igb, an
+                     NVMe disk with SR-IOV and zones, an empty hotplug port and,
+                     on x86_64, virtio-mem, virtio-pmem and CXL memory (default:
+                     the tree's EMULATE, else attached; not on a --board)
   --pcie-device SPEC a qemu -device SPEC behind a PCIe root port of its own,
                      repeatable; added after the tree's PCIE_DEVICES
   --iommu|--no-iommu DMA through the machine's IOMMU: intel-iommu on q35,
@@ -789,9 +791,9 @@ USAGE
     [[ "$STORAGE" == virtio || "$STORAGE" == nvme || "$STORAGE" == emmc ]] \
         || die "STORAGE in $tree/tree.conf is '$STORAGE'; it is virtio, nvme or emmc"
     _chassis=100
-    _root_port() {
+    _root_port() { # _root_port ID [PROPERTY]
         _chassis=$((_chassis + 1))
-        CMD+=(-device "pcie-root-port,id=$1,chassis=$_chassis")
+        CMD+=(-device "pcie-root-port,id=$1,chassis=$_chassis${2:+,$2}")
     }
     _nvmens=0
     _disk() { # _disk sys|persist DRIVE-ID FILE VIRTIO-DEVICE [VIRTIO-PROPERTIES]
@@ -1611,29 +1613,81 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     # probe, DMA and interrupt paths are all there to trace.  Disks are null-co --
     # reads return zeros, writes vanish -- so nothing is created on the host; the
     # CTU CAN FD's two channels share one bus and hear each other.  All PCI, so a
-    # board without a PCI bus has none.
+    # board without a PCI bus has none.  A machine known to have PCI Express has them
+    # unless told otherwise.
+    _express=0
+    case "$arch:${machine%%,*}" in
+        x86_64:q35 | x86_64:pc-q35-* | arm64:virt | arm64:virt-* | riscv64:virt | riscv64:virt-*)
+            [[ -n "$board" ]] || _express=1
+            ;;
+    esac
     [[ $EMULATE_SET -eq 1 ]] || EMULATE="$(kbl_tree_get "$tree" EMULATE)"
+    EMULATE="${EMULATE:-$_express}"
     if [[ "$EMULATE" == 1 && $_nopci -eq 1 ]]; then
         EMULATE=0
         _bdrop+=("emulate      none: $board has no PCI bus for the emulated controllers")
     fi
+    _emulated=()
+    _without=()
+    _bench=()
+    _room=""
+    _cxl=""
+    _cxlnode=""
+    _models=""
+    _model() { [[ "$_models" == *"name \"$1\""* ]]; }
+    _emulate() { # _emulate WHAT MODEL ARGUMENT...: unless this QEMU has no such device
+        if _model "$2"; then
+            _emulated+=("$1")
+            CMD+=("${@:3}")
+        else _without+=("$1 (not in this QEMU)"); fi
+    }
+    _property() { [[ "$("$qemu" -device "$1,help" 2>/dev/null)" == *" $2="* ]]; }
+    _built() { grep -Eqx "CONFIG_$1=[ym]" "$src/.config" 2>/dev/null; }
     if [[ "$EMULATE" == 1 ]]; then
+        _models="$("$qemu" -machine none -device help 2>/dev/null)" || _models=""
+        # A memory device lies above the RAM, in room that only maxmem makes.  On
+        # x86_64 this run makes it.  The room moves the PCI windows, which a device
+        # tree attached to the tree states, so elsewhere MEM has to ask for it.
+        if [[ "$MEM" == *maxmem=* ]]; then
+            _room="$MEM"
+        elif [[ "$arch:$_ownram" == x86_64:0 && -n "$_membytes" ]] && _built MEMORY_HOTPLUG; then
+            _room="slots=4,maxmem=$((_membytes + 8 * 1024 * 1024 * 1024))"
+        fi
+        # Linux finds a CXL host bridge by ACPI alone, which q35 has in every boot.
+        # One that the tree or this run attaches itself takes the place of ours.
+        if [[ $_express -eq 0 || "${_qargs[*]-} ${EXTRA[*]-}" == *pxb-cxl* ]]; then
+            :
+        elif ! _built CXL_ACPI; then
+            _without+=("CXL (not in this kernel)")
+        elif [[ "$arch" != x86_64 ]]; then
+            _without+=("CXL (Linux finds it by ACPI only)")
+        elif _model pxb-cxl && _property cxl-type3 volatile-memdev; then
+            _cxl=1
+            # With slots for memory QEMU describes NUMA node 0, and Linux adds one for
+            # the CXL window.  A device on pcie.0 has no node, and the driver of
+            # virtio-crypto wants one where there are two: it goes below the bridge.
+            [[ "$_room" != *slots=[1-9]* ]] || _cxlnode=,numa_node=0
+        else _without+=("CXL (not in this QEMU)"); fi
         # Beside STORAGE=nvme's controller this one needs a serial of its own: QEMU
         # derives the subsystem NQN from it, and Linux rejects a second controller
         # of one subsystem.
         _ens=kblnvme
         [[ "$STORAGE" == nvme ]] && _ens=kblnvme-null
-        CMD+=(-blockdev node-name=kblnvme,driver=null-co -device "nvme,serial=${_ens},drive=kblnvme"
-            -device virtio-scsi-pci,id=kblscsi -blockdev node-name=kblscsid,driver=null-co
-            -device scsi-hd,bus=kblscsi.0,drive=kblscsid
-            -device qemu-xhci,id=kblxhci -device usb-kbd,bus=kblxhci.0 -device usb-tablet,bus=kblxhci.0
+        _emulate nvme nvme -blockdev node-name=kblnvme,driver=null-co -device "nvme,serial=${_ens},drive=kblnvme"
+        _emulate virtio-scsi virtio-scsi-pci -device virtio-scsi-pci,id=kblscsi \
+            -blockdev node-name=kblscsid,driver=null-co -device scsi-hd,bus=kblscsi.0,drive=kblscsid
+        _emulate usb qemu-xhci -device qemu-xhci,id=kblxhci \
+            -device usb-kbd,bus=kblxhci.0 -device usb-tablet,bus=kblxhci.0 \
             -blockdev node-name=kblusb,driver=null-co -device usb-storage,bus=kblxhci.0,drive=kblusb
-            -device virtio-keyboard-pci -device virtio-tablet-pci -device virtio-gpu-pci
-            -audiodev none,id=kblvsnd -device virtio-sound-pci,audiodev=kblvsnd
+        _emulate "virtio input" virtio-keyboard-pci -device virtio-keyboard-pci -device virtio-tablet-pci
+        _emulate virtio-gpu virtio-gpu-pci -device virtio-gpu-pci
+        _emulate virtio-sound virtio-sound-pci -audiodev none,id=kblvsnd -device virtio-sound-pci,audiodev=kblvsnd
+        [[ -n "$_cxlnode" ]] || _emulate virtio-crypto virtio-crypto-pci \
             -object cryptodev-backend-builtin,id=kblcrypto -device virtio-crypto-pci,cryptodev=kblcrypto
-            -device virtio-balloon-pci
-            -chardev null,id=kblvcon -device virtio-serial-pci -device virtconsole,chardev=kblvcon
-            -object can-bus,id=kblcan -device ctucan_pci,canbus0=kblcan,canbus1=kblcan)
+        _emulate virtio-balloon virtio-balloon-pci -device virtio-balloon-pci
+        _emulate virtio-console virtconsole -chardev null,id=kblvcon -device virtio-serial-pci \
+            -device virtconsole,chardev=kblvcon
+        _emulate "can x2" ctucan_pci -object can-bus,id=kblcan -device ctucan_pci,canbus0=kblcan,canbus1=kblcan
     fi
     read -r -a _pcie <<<"$(kbl_tree_get "$tree" PCIE_DEVICES)"
     _pcie+=(${PCIE_EXTRA[@]+"${PCIE_EXTRA[@]}"})
@@ -1661,6 +1715,77 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     # QEMU_ARGS (or the board's), without the -append taken out above.
     CMD+=(${_qargs[@]+"${_qargs[@]}"})
     CMD+=("${EXTRA[@]+"${EXTRA[@]}"}")
+
+    # The rest of --emulate, on PCI Express or in the memory map: what the subsystems
+    # of presets/soft/subsystems.config work on.  It comes after every other device,
+    # so that none of those gets another PCI address than it has without these.  Each
+    # names its bus: QEMU puts one that does not behind a host bridge of the caller's.
+    if [[ "$EMULATE" == 1 && $_express -eq 0 ]]; then
+        _without+=("edu, igb, SR-IOV, hotplug, virtio-mem, virtio-pmem, CXL (${board:+--board }${board:-MACHINE=$machine})")
+    elif [[ "$EMULATE" == 1 ]]; then
+        # edu and igb have no driver in a tree: they are there for VFIO and for a
+        # driver of your own.  A scan would find igb's and build it (lib/drivers.sh).
+        # One that the tree or this run attaches itself takes the place of ours.
+        if [[ " ${_pcie[*]-}" == *" edu"* ]]; then
+            :
+        elif _model edu; then
+            _root_port kbledu bus=pcie.0
+            CMD+=(-device edu,bus=kbledu)
+            _bench+=(edu)
+        else _without+=("edu (not in this QEMU)"); fi
+        if [[ " ${_pcie[*]-}" == *" igb"* || -n "${KBL_DRIVERS_BOOT:-}" ]]; then
+            :
+        elif _model igb; then
+            _root_port kbligb bus=pcie.0
+            _igb=igb,bus=kbligb
+            if [[ $NET -eq 1 ]]; then
+                CMD+=(-netdev hubport,id=kbligbnet,hubid=1)
+                _igb+=,netdev=kbligbnet
+            fi
+            CMD+=(-device "$_igb")
+            _bench+=(igb)
+        else _without+=("igb (not in this QEMU)"); fi
+        if ! grep -q sriov_configure "$src/drivers/nvme/host/pci.c" 2>/dev/null; then
+            _without+=("nvme with SR-IOV (not in this kernel)")
+        elif _model nvme-ns && _property nvme sriov_vq_flexible; then
+            _root_port kblnvmevf bus=pcie.0
+            CMD+=(-device nvme-subsys,id=kblnvmesub
+                -device "nvme,id=kblnvmepf,serial=kblsriov,subsys=kblnvmesub,bus=kblnvmevf,sriov_max_vfs=2,sriov_vq_flexible=4,sriov_vi_flexible=2"
+                -blockdev driver=null-co,node-name=kblzones,size=67108864,read-zeroes=on
+                -device nvme-ns,bus=kblnvmepf,drive=kblzones,nsid=1,zoned=on,zoned.zone_size=4M,zoned.zone_capacity=4M)
+            _bench+=("nvme with SR-IOV and zones")
+        else _without+=("nvme with SR-IOV (not in this QEMU)"); fi
+        _root_port kblhotplug bus=pcie.0
+        _bench+=("a free hotplug port (kblhotplug)")
+        [[ -z "$_room" || "$_room" == "$MEM" ]] || CMD+=(-m "$_room")
+        for _d in mem pmem; do
+            if ! _built "VIRTIO_${_d^^}"; then
+                _without+=("virtio-$_d (not in this kernel)")
+            elif ! _model "virtio-$_d-pci"; then
+                _without+=("virtio-$_d (not in this QEMU)")
+            elif [[ -z "$_room" ]]; then
+                _without+=("virtio-$_d (needs ${_dtb:+--no-dtb }--mem $MEM,slots=4,maxmem=SIZE)")
+            elif [[ "$_d" == mem ]]; then
+                CMD+=(-object memory-backend-ram,id=kblvmemram,size=2G,reserve=off
+                    -device virtio-mem-pci,bus=pcie.0,id=kblvmem,memdev=kblvmemram,requested-size=0)
+                _bench+=("virtio-mem (kblvmem, 2G to plug)")
+            else
+                CMD+=(-object memory-backend-ram,id=kblpmemram,size=256M,share=on
+                    -device virtio-pmem-pci,bus=pcie.0,memdev=kblpmemram)
+                _bench+=("virtio-pmem 256M")
+            fi
+        done
+        if [[ -n "$_cxl" ]]; then
+            CMD+=(-machine cxl=on -object memory-backend-ram,id=kblcxlram,share=on,size=512M
+                -device "pxb-cxl,bus_nr=128,bus=pcie.0,id=kblcxl$_cxlnode" -device cxl-rp,port=0,bus=kblcxl,id=kblcxlrp,chassis=99,slot=9
+                -device cxl-type3,bus=kblcxlrp,volatile-memdev=kblcxlram,id=kblcxlmem
+                -machine cxl-fmw.0.targets.0=kblcxl,cxl-fmw.0.size=4G)
+            _bench+=("CXL memory 512M")
+            [[ -z "$_cxlnode" ]] || _emulate virtio-crypto virtio-crypto-pci \
+                -device pcie-root-port,bus=kblcxl,id=kblcryptorp,chassis=98,slot=8 \
+                -object cryptodev-backend-builtin,id=kblcrypto -device virtio-crypto-pci,bus=kblcryptorp,cryptodev=kblcrypto
+        fi
+    fi
 
     # Every virtio PCI device is a modern one (virtio 1.0, which every kernel
     # here drives), never the legacy interface.  It reaches memory around the
@@ -1911,7 +2036,14 @@ $(head -12 <<<"$_lost" | sed 's/^/         /')
         || say "net          none (--no-net)"
     [[ ${#_lan[@]} -gt 0 ]] && say "lan          ${_lan[*]} on one private segment inside the guest"
     [[ $persist_ok -eq 1 ]] && say "persist      $persist_disk -> guest /persist (survives reboot)"
-    [[ "$EMULATE" == 1 ]] && say "emulate      nvme, virtio-scsi, usb, virtio input/gpu/sound/crypto/balloon/console, can x2"
+    _list() { # _list LABEL ITEM...
+        local said
+        printf -v said ', %s' "${@:2}"
+        say "$(printf '%-12s ' "$1")${said:2}"
+    }
+    [[ ${#_emulated[@]} -eq 0 ]] || _list emulate "${_emulated[@]}"
+    [[ ${#_bench[@]} -eq 0 ]] || _list "" "${_bench[@]}"
+    [[ ${#_without[@]} -eq 0 ]] || _list without "${_without[@]}"
     [[ ${#_pcie[@]} -gt 0 ]] && say "pcie         ${_pcie[*]}, each behind a root port of its own"
     # Whether the kernel's own DMA API maps through the IOMMU, read from the kernel:
     # not without dma-iommu (CONFIG_IOMMU_DMA, which riscv lacks), not in identity

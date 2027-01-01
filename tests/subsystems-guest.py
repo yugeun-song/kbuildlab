@@ -6,9 +6,10 @@ while gdb stands on the kernel function that does it.
 
 A case passes when its commands say what they should and gdb's breakpoint is hit meanwhile.  A
 case whose symbols the tree's .config has off is skipped, and says which.  The sets differ in the
-machine that they boot: main has the machine's IOMMU, an edu and an igb device; virtio has
-virtio-iommu, virtio-mem and virtio-pmem; cxl has a CXL host bridge with a type 3 device, and
-on arm64 boots by ACPI, through the UEFI firmware that QEMU's descriptors name.
+machine that they boot: main is what a plain `kbuildlab run TREE` gives, which on x86_64 has
+virtio-mem, virtio-pmem and CXL too; virtio has virtio-iommu in place of the machine's IOMMU,
+and room for virtio-mem; cxl is arm64's, which boots by ACPI, through the UEFI firmware that
+QEMU's descriptors name, with a CXL host bridge and a type 3 device.
 
     KBL_GUEST_TIMEOUT   seconds that one boot may take (default 1800)
     KBL_GUEST_LOG       directory that receives the consoles
@@ -301,15 +302,18 @@ NVME = (
 
 
 class Case:
-    """set: the machine; model: the QEMU device, or machine.OPTION, that it works on; needs: symbols; before:
+    """set: the machine, for every architecture or by its name; model: the QEMU device, or machine.OPTION, that it works on; needs: symbols; before:
     commands that prepare; does: the commands that work while gdb waits at one of the functions;
     says: what they must print; monitor: what QEMU is told once they have begun; asks: what the
     tree must say, as (architecture or None, file, text, why the case fails without)."""
 
     def __init__(self, name, needs, functions, does, says, before="", set="main", model=None, monitor=None, asks=()):
         self.name, self.needs, self.functions = name, needs.split(), functions.split()
-        self.does, self.says, self.before, self.set = does, says, before.rstrip("; "), set
+        self.does, self.says, self.before, self.sets = does, says, before.rstrip("; "), set
         self.model, self.monitor, self.asks = model, monitor, asks
+
+    def set(self, arch):
+        return self.sets if isinstance(self.sets, str) else self.sets.get(arch, "main")
 
     def lacks(self, arch, on, models, source):
         """Why the case cannot run, or None."""
@@ -394,7 +398,7 @@ CASES = [
         "pciehp_configure_device acpiphp_enable_slot enable_slot",
         "sleep 8; lspci -n -d 1234:11e8 | wc -l",
         r"^2\n",
-        monitor="device_add edu,bus=kblhp,id=kblhot",
+        monitor="device_add edu,bus=kblhotplug,id=kblhot",
     ),
     Case(
         "pcie: its slot is powered off",
@@ -576,18 +580,17 @@ CASES = [
         "sleep 1; done; echo $a then $b",
         r"a gigabyte more",
         "echo online >/sys/devices/system/memory/auto_online_blocks; awk '/MemTotal/ { print $2 }' /proc/meminfo >/tmp/memory",
-        set="virtio",
+        set={"arm64": "virtio"},
         model="virtio-mem-pci",
-        monitor="qom-set vm0 requested-size 1G",
+        monitor="qom-set kblvmem requested-size 1G",
     ),
     Case(
         "virtio-pmem: persistent memory keeps what is written",
         "VIRTIO_PMEM",
         "virtio_pmem_flush async_pmem_flush",
-        "ls /dev/pmem0 && mkfs.ext4 -q -F /dev/pmem0 && mkdir -p /mnt/p && mount /dev/pmem0 /mnt/p && echo kept >/mnt/p/f && "
-        "sync && umount /mnt/p && mount /dev/pmem0 /mnt/p && cat /mnt/p/f; umount /mnt/p",
+        "d=$(ls /dev/pmem*) && mkfs.ext4 -q -F $d && mkdir -p /mnt/p && mount $d /mnt/p && echo kept >/mnt/p/f && "
+        "sync && umount /mnt/p && mount $d /mnt/p && cat /mnt/p/f; umount /mnt/p",
         r"kept",
-        set="virtio",
         model="virtio-pmem-pci",
     ),
     Case(
@@ -597,7 +600,7 @@ CASES = [
         "cd /sys/bus/cxl/devices; d=$(basename $(dirname $(readlink -f mem0))); p=/sys/bus/pci/drivers/cxl_pci; "
         "echo $d >$p/unbind; ls -d mem* 2>/dev/null | wc -l; echo $d >$p/bind; sleep 2; cat mem*/ram/size; ls -d endpoint* | wc -l; cd /",
         r"^0\n0x20000000\n1\n",
-        set="cxl",
+        set={"arm64": "cxl"},
         model="machine.cxl",
     ),
     Case(
@@ -610,7 +613,7 @@ CASES = [
         "echo $((1<<28)) >$r/size; echo $d >$r/target0; echo 1 >$r/commit; echo $r >/sys/bus/cxl/drivers/cxl_region/bind; "
         "cat $r/commit $r/mode; ls /sys/bus/dax/devices; cd /",
         r"(?s)1\nram\n.*dax",
-        set="cxl",
+        set={"arm64": "cxl"},
         model="machine.cxl",
         asks=[
             (
@@ -625,28 +628,13 @@ CASES = [
 # The options of kbuildlab run, and what goes to QEMU with the device model that it is for: a
 # group whose model this QEMU does not have for the architecture stays out.
 MACHINES = {
-    "main": (
-        ["--emulate", "--iommu", "--pcie-device", "edu", "--pcie-device", "igb"],
-        {
-            "pcie-root-port": "-device pcie-root-port,id=kblhp,chassis=90,slot=90",
-            "nvme": "-device pcie-root-port,id=kblnv,chassis=91,slot=91 -device nvme-subsys,id=kblsub "
-            "-blockdev driver=null-co,node-name=kblz,size=67108864,read-zeroes=on "
-            "-device nvme,id=kblvfs,serial=kblsriov,subsys=kblsub,bus=kblnv,sriov_max_vfs=2,sriov_vq_flexible=4,"
-            "sriov_vi_flexible=2 -device nvme-ns,bus=kblvfs,drive=kblz,nsid=1,zoned=on,zoned.zone_size=4M,"
-            "zoned.zone_capacity=4M",
-        },
-    ),
+    "main": ([], {}),
     "virtio": (
-        ["--emulate", "--no-iommu", "--no-dtb", "--mem", "4G,slots=4,maxmem=12G"],
-        {
-            "virtio-mem-pci": "-object memory-backend-ram,id=kblvm,size=2G "
-            "-device virtio-mem-pci,id=vm0,memdev=kblvm,requested-size=0",
-            "virtio-pmem-pci": "-object memory-backend-ram,id=kblpm,size=256M,share=on -device virtio-pmem-pci,memdev=kblpm",
-            "virtio-iommu-pci": "-device virtio-iommu-pci",
-        },
+        ["--no-iommu", "--no-dtb", "--mem", "4G,slots=4,maxmem=12G"],
+        {"virtio-iommu-pci": "-device virtio-iommu-pci"},
     ),
     "cxl": (
-        ["--mem", "4G,slots=4,maxmem=12G"],
+        ["--boot", "direct", "--no-dtb", "--mem", "4G,slots=4,maxmem=12G"],
         {
             "machine.cxl": "-machine cxl=on -object memory-backend-ram,id=kblcxl,share=on,size=512M "
             "-device pxb-cxl,bus_nr=12,bus=pcie.0,id=kblhb -device cxl-rp,port=0,bus=kblhb,id=kblrp,chassis=77,slot=9 "
@@ -766,7 +754,6 @@ class Lab:
                 text=True,
                 check=True,
             )
-            ours = [*ours, "--boot", "direct", "--no-dtb"]
             qemu = ["-bios", found.stdout.split("\n")[0], "-cpu", "neoverse-n2", *qemu]
         self.guest = Console(tree, ["--port", str(self.port), *ours, *extra, "--", *qemu], TIMEOUT)
         if log:
@@ -903,7 +890,12 @@ def main(argv):
             return 2
     if listing:
         for c in CASES:
-            print("%-7s %s  [%s]" % (c.set, c.name, " ".join(c.needs)))
+            where = (
+                c.sets
+                if isinstance(c.sets, str)
+                else ", ".join(["main", *("%s on %s" % (v, k) for k, v in c.sets.items())])
+            )
+            print("%-22s %s  [%s]" % (where, c.name, " ".join(c.needs)))
         return 0
     if tree is None:
         print(__doc__.strip())
@@ -931,7 +923,7 @@ def main(argv):
                 continue
             todo = []
             for c in CASES:
-                if c.set != machine or (only and not any(w in c.name for w in only)):
+                if c.set(arch) != machine or (only and not any(w in c.name for w in only)):
                     continue
                 lacks = c.lacks(arch, on, models, source)
                 if lacks:

@@ -90,8 +90,8 @@ actual source. A failed value on that source is reported as a failure.
   wireless/Bluetooth/NFC, V4L2/CEC/DVB test devices, virtual KMS, dummy sound
   and USB, `uinput`/`uhid`, virtual TPM). `scsi_debug` is a module so it does
   not attach a fake SCSI disk at boot automatically. `soft/emulated.config`
-  builds drivers for `run --emulate` controllers so real drivers probe real
-  emulated hardware.
+  builds drivers for the controllers that `run` attaches, so real drivers probe
+  real emulated hardware.
 - **Subsystems a `defconfig` leaves off.** `soft/subsystems.config` turns on what
   the table names, none of it a vendor's driver. A soft fragment only fills in what
   the shared and architecture fragments leave open, and `releases.json` leaves out
@@ -111,7 +111,8 @@ actual source. A failed value on that source is reported as a failure.
   `tests/subsystems-guest.py TREE` makes each of them do real work in a guest while
   gdb stands on the kernel function that does it. SR-IOV and VFIO on a network card
   need a vendor's driver only to use the card itself; `CONFIG_IGB=m` in the tree's
-  fragment (`kbuildlab config --fragment`) adds QEMU's `igb`.
+  fragment (`kbuildlab config --fragment`) adds the one for the `igb` that `run`
+  attaches.
 - **Networking and embedded buses.** `soft/network.config` adds AF_XDP, the BPF
   classifier and action with `clsact`, `veth`, and the RDMA core with Soft-RoCE
   (`rxe`) and Soft-iWARP (`siw`) over Ethernet (QEMU has no InfiniBand
