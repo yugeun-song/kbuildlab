@@ -58,6 +58,33 @@ class Presets(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no x86_64 preset for 6.2"):
             self.apply()
 
+    def test_no_soft_line_is_overruled(self):
+        # A soft fragment only fills in what the hard ones leave open, so a line
+        # there that says otherwise than a hard one would be dropped in silence.
+        hard = [preset.PRESETS / "common.config"]
+        for arch in sorted((preset.PRESETS / "arch").glob("*.config")):
+            if arch.name.endswith(".soft.config"):
+                continue
+            stated = {name: option for path in [*hard, arch] for name, option in preset.settings(path).items()}
+            for path in sorted((preset.PRESETS / "soft").glob("*.config")):
+                for name, option in preset.settings(path).items():
+                    with self.subTest(arch=arch.name, soft=option.source):
+                        self.assertEqual(stated.get(name, option).value, option.value)
+                    stated.setdefault(name, option)
+
+    def test_every_adjustment_names_a_line(self):
+        catalog = json.loads((preset.PRESETS / "releases.json").read_text())
+        lines = set()
+        for path in preset.PRESETS.rglob("*.config"):
+            if path.parent.name != "firmware":
+                lines |= set(preset.settings(path))
+        for release, profile in catalog.items():
+            for arch in ("arm64", "riscv64", "x86_64"):
+                for name, value in profile.get(arch, {"adjust": {}})["adjust"].items():
+                    if value is None:
+                        with self.subTest(release=release, arch=arch):
+                            self.assertIn(name, lines)
+
     def test_ordered_fragments_are_saved_and_reset(self):
         first = self.root / "first.config"
         second = self.root / "second.config"

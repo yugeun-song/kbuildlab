@@ -92,6 +92,26 @@ actual source. A failed value on that source is reported as a failure.
   not attach a fake SCSI disk at boot automatically. `soft/emulated.config`
   builds drivers for `run --emulate` controllers so real drivers probe real
   emulated hardware.
+- **Subsystems a `defconfig` leaves off.** `soft/subsystems.config` turns on what
+  the table names, none of it a vendor's driver. A soft fragment only fills in what
+  the shared and architecture fragments leave open, and `releases.json` leaves out
+  what a release cannot take.
+
+  | Subject | What is on |
+  | --- | --- |
+  | PCI Express | AER and its injector, DPC, EDR, PTM, hotplug (native, ACPI, SHPC), SR-IOV, PRI, PASID, TPH, NPEM, TSM and IDE, peer-to-peer DMA, `pci-stub`, the endpoint framework and its tests |
+  | Firmware | APEI, memory failure recovery, ACPI tables at run time, FPDT, the time and alarm device, EFI capsules |
+  | CXL and memory | CXL core, regions, features and EDAC; device and file system DAX; memory hotplug, `virtio-mem`, `virtio-pmem` |
+  | DMA and IOMMU | the DMA engine's test client, the mapping benchmark, dma-buf heaps, CMA, VFIO (group and cdev), IOMMUFD, `virtio-iommu`; SVA and nested tables of SMMUv3, VT-d and AMD; SMMUv2 |
+  | NVMe | multipath, hwmon, zones and protection information, TCP and RDMA at both ends, passthrough and PCI endpoint targets |
+  | RDMA | management datagrams, the cgroup, IPoIB, RTRS and RNBD, iSER, SRP, 9P, RDS, SMC over them |
+  | vDPA and vhost | `vhost-net`, `vhost-vdpa`, `virtio-vdpa` and the simulators |
+  | BPF and scheduling | cgroup BPF, `LWTUNNEL_BPF`, `netkit`, HID-BPF, `/proc/config.gz`; `sched_ext`, core scheduling |
+
+  `tests/subsystems-guest.py TREE` makes each of them do real work in a guest while
+  gdb stands on the kernel function that does it. SR-IOV and VFIO on a network card
+  need a vendor's driver only to use the card itself; `CONFIG_IGB=m` in the tree's
+  fragment (`kbuildlab config --fragment`) adds QEMU's `igb`.
 - **Networking and embedded buses.** `soft/network.config` adds AF_XDP, the BPF
   classifier and action with `clsact`, `veth`, and the RDMA core with Soft-RoCE
   (`rxe`) and Soft-iWARP (`siw`) over Ethernet (QEMU has no InfiniBand
