@@ -36,7 +36,8 @@ kbuildlab run [tree] [options] [-- QEMU ARGS]
   --qmp-port N | --no-qmp    drgn's channel (default: the tree's QMP_PORT);
                              --no-qmp drops it and the vmcoreinfo device
   --port|-g N                gdb port (default: the tree's GDB_PORT)
-  --mem|-m SIZE, --smp N     default: the tree's MEM and SMP, else 1G and 2; --bios PATH
+  --mem|-m SIZE, --smp N     default: the tree's MEM and SMP, else 1G and 2
+  --bios PATH                firmware of --boot uboot or uefi, instead of the tree's
 
 kbuildlab attach [tree] [options] [-- GDB ARGS]
   --no-bootbreak|--raw       attach to an already-booted guest, no run-to-_text

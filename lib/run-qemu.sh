@@ -106,8 +106,9 @@ kbuildlab run [TREE] [options] [-- QEMU ARGS]
   --mem|-m SIZE  --smp N   (default: the tree's MEM and SMP, else 1G and 2;
                      handed to qemu's -m and -smp as written; with the tree's
                      own device tree attached, both are what that tree states)
-  --bios PATH        a relative PATH here is from the current directory; in
-                     tree.conf it is from the tree's data directory
+  --bios PATH        the firmware of --boot uboot or uefi, instead of the tree's;
+                     a relative PATH here is from the current directory, in
+                     tree.conf from the tree's data directory
   The console is the guest's serial line: Ctrl-C goes to the guest, Ctrl-A X
   quits qemu, Ctrl-A C switches to qemu's monitor and back.
   TREE is a tree's ID (or a unique prefix of 4+ hex digits) or a path inside its source; omitted, the current tree.
@@ -1113,6 +1114,8 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     _usedtb="" # the device tree of a direct boot, unless qemu makes it
     case "$BOOT" in
         direct)
+            [[ -z "$BIOS" ]] || die "--bios: a direct boot has no firmware of the tree's to replace; add --boot uboot or
+       --boot uefi, or give QEMU its own firmware after --: -- -bios $BIOS"
             CMD+=(-kernel "$image")
             [[ -n "$PROBE" ]] || CMD+=(-append "$append")
             [[ -n "$INITRD" ]] && CMD+=(-initrd "$INITRD")

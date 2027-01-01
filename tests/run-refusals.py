@@ -134,6 +134,7 @@ def main(argv):
         run(free, "--dtb", junk, expect="is not a well-formed device tree blob")
         run(free, "--dtb", good, "--no-dtb", expect="--dtb contradicts --no-dtb")
         run(free, "--dtb", good, "--boot", "uefi", expect="a uefi boot takes no device tree")
+        run("", "--boot", "direct", expect="--bios: a direct boot has no firmware")
         run("", "--dtb", good, expect="state UBOOT_FDTADDR")
         run("47000000", "--dtb", good, expect="it is a hex address")
         run("0x10", "--dtb", good, expect="lies outside this guest's RAM")
