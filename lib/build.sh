@@ -412,12 +412,12 @@ cmd_config() {
         case "$1" in
             --preset) shift ;;
             --preset-version)
-                [[ -n "${2:-}" && "$2" != -* ]] || die "config: --preset-version needs a release"
+                kbl_need config "$@"
                 release="$2"
                 shift 2
                 ;;
             --fragment)
-                [[ -n "${2:-}" && "$2" != -* ]] || die "config: --fragment needs a file"
+                kbl_need config "$@"
                 fragment="$(realpath -e -- "$2")" || die "config: cannot find fragment $2"
                 [[ -f "$fragment" && -r "$fragment" ]] || die "config: cannot read fragment $2"
                 options+=(--fragment "$fragment")
@@ -427,7 +427,7 @@ cmd_config() {
                 options+=(--reset)
                 shift
                 ;;
-            -*) die "config: unknown option '$1'" ;;
+            -*) kbl_unknown config "$1" ;;
             *)
                 [[ -z "$tree" ]] || die "config: expected one tree"
                 tree="$1"

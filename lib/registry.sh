@@ -135,7 +135,7 @@ cmd_trees() {
     for a in "$@"; do
         case "$a" in
             -q | --json | --narrow | --no-trunc) ;;
-            *) die "trees: unknown option '$a' (trees [-q|--json|--narrow|--no-trunc])" ;;
+            *) kbl_unknown trees "$a" ;;
         esac
     done
     _treeinfo list "$@"
@@ -151,10 +151,11 @@ cmd_inspect() {
                 shift
                 ;;
             --format | -f)
-                opts+=(--format "${2:?--format needs a key}")
+                kbl_need inspect "$@"
+                opts+=(--format "$2")
                 shift 2
                 ;;
-            -*) die "inspect: unknown option '$1'" ;;
+            -*) kbl_unknown inspect "$1" ;;
             *)
                 want="$1"
                 shift
@@ -171,7 +172,8 @@ cmd_add() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --arch)
-                arch="${2:?--arch needs a value}"
+                kbl_need add "$@"
+                arch="$2"
                 shift 2
                 ;;
             --llvm)
@@ -179,14 +181,16 @@ cmd_add() {
                 shift
                 ;;
             --version)
-                version="${2:?--version needs a value}"
+                kbl_need add "$@"
+                version="$2"
                 shift 2
                 ;;
             --upstream)
-                upstream="${2:?--upstream needs stable or mainline}"
+                kbl_need add "$@"
+                upstream="$2"
                 shift 2
                 ;;
-            -*) die "add: unknown option '$1'" ;;
+            -*) kbl_unknown add "$1" ;;
             *)
                 src="$1"
                 shift
@@ -255,7 +259,7 @@ cmd_rm() {
                 yes=1
                 shift
                 ;;
-            -*) die "rm: unknown option '$1'" ;;
+            -*) kbl_unknown rm "$1" ;;
             *)
                 want="$1"
                 shift
@@ -328,7 +332,7 @@ cmd_mv() {
                 only=1
                 shift
                 ;;
-            -*) die "mv: unknown option '$1'" ;;
+            -*) kbl_unknown mv "$1" ;;
             *)
                 if [[ -z "$want" ]]; then want="$1"; else dest="$1"; fi
                 shift
@@ -378,16 +382,22 @@ cmd_set() {
     local want="${1:-}"
     shift || true
     [[ $# -gt 0 ]] || die "set: kbuildlab set TREE KEY=VALUE..."
-    local tree kv k v
+    local tree kv k v said
     tree="$(kbl_tree "$want")" || exit 1
+    # Every pair is looked at before the first is written.
     for kv in "$@"; do
         [[ "$kv" == *=* ]] || die "set: '$kv' is not KEY=VALUE"
         k="${kv%%=*}"
         v="${kv#*=}"
-        if [[ "$k" == SRC ]]; then
-            v="$(kbl_norm_src "$v")" || die "set: SRC is an absolute path (or ~/...), not '${kv#*=}'"
-        fi
-        [[ "$k" == NAME ]] && _kbl_check_name "$tree" "$v"
+        said="$(python3 "$KBL_REPO/lib/cli.py" pair "$k" "$v")" || die "set: ${said:-cannot check $kv}"
+        [[ -z "$said" ]] || warn "set: $said"
+        [[ "$k" != SRC ]] || kbl_norm_src "$v" >/dev/null || die "set: SRC is an absolute path (or ~/...), not '$v'"
+        [[ "$k" != NAME ]] || _kbl_check_name "$tree" "$v"
+    done
+    for kv in "$@"; do
+        k="${kv%%=*}"
+        v="${kv#*=}"
+        [[ "$k" != SRC ]] || v="$(kbl_norm_src "$v")"
         _kbl_conf_set "$tree/tree.conf" "$k" "$v"
         ok "$(kbl_tree_label "$tree") $k=$v"
         if [[ "$k" == NAME ]]; then _kmx_name "$tree" || return; fi

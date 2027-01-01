@@ -203,12 +203,13 @@ def main():
                 f.write(value + "\n")
         expect(env, ["ls", "--no-trunc"], 0, D, head + "/" + built, "GNU gcc 12.3.0", by_id[D]["config_hash"])
         expect(env, ["inspect", D, "--format", "build_commit"], 0, built)
-        expect(env, ["__complete", "attach", ""], 0, "GNU gcc 12.3.0", "commit " + head[:12])
+        expect(env, ["__complete", "build", ""], 0, "GNU gcc 12.3.0", "commit " + head[:12])
+        expect(env, ["__complete", "attach", ""], 0, "@message\tno live guest", absent=("tree\t",))
         for command, prefix, values in (
             ("run", "", ["preset", "defconfig", C[:12], D[:12], E[:12]]),
-            ("attach", "pres", ["preset", "defconfig", C[:12], D[:12], E[:12]]),
-            ("attach", A[:4], [A[:12], "defconfig", C[:12], D[:12], E[:12]]),
-            ("attach", A[:13].upper(), [A[:13].upper() + A[13:], "defconfig", C[:12], D[:12], E[:12]]),
+            ("build", "pres", ["preset", "defconfig", C[:12], D[:12], E[:12]]),
+            ("build", A[:4], [A[:12], "defconfig", C[:12], D[:12], E[:12]]),
+            ("build", A[:13].upper(), [A[:13].upper() + A[13:], "defconfig", C[:12], D[:12], E[:12]]),
             ("rm", "", [t[:12] for t in (A, B, C, D, E)]),
         ):
             rc, out = run(env, "__complete", command, prefix)

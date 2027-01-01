@@ -125,12 +125,14 @@ USAGE
                 shift
                 ;;
             --port | -g)
-                PORT="${2:?--port needs a number}"
+                kbl_need run "$@"
+                PORT="$2"
                 PORT_SET=1
                 shift 2
                 ;;
             --qmp-port)
-                QMPPORT="${2:?--qmp-port needs a number}"
+                kbl_need run "$@"
+                QMPPORT="$2"
                 QMPPORT_SET=1
                 shift 2
                 ;;
@@ -143,12 +145,14 @@ USAGE
                 shift
                 ;;
             --mem | -m)
-                MEM="${2:?}"
+                kbl_need run "$@"
+                MEM="$2"
                 MEM_GIVEN=1
                 shift 2
                 ;;
             --smp)
-                SMP="${2:?}"
+                kbl_need run "$@"
+                SMP="$2"
                 SMP_GIVEN=1
                 shift 2
                 ;;
@@ -169,7 +173,8 @@ USAGE
                 shift
                 ;; # default: nokaslr, deterministic
             --initrd)
-                INITRD="${2:?--initrd needs a path}"
+                kbl_need run "$@"
+                INITRD="$2"
                 INITRD="$(realpath -m -s -- "$INITRD")"
                 INITRD_SET=1
                 shift 2
@@ -179,7 +184,8 @@ USAGE
                 shift
                 ;; # boot without a root fs (early-boot debug)
             --root)
-                ROOT="${2:?--root needs initramfs or disk}"
+                kbl_need run "$@"
+                ROOT="$2"
                 shift 2
                 ;;
             --reset-sysdisk)
@@ -187,7 +193,8 @@ USAGE
                 shift
                 ;;
             --append)
-                APPEND_EXTRA+=("${2:?--append needs a string}")
+                kbl_need run "$@"
+                APPEND_EXTRA+=("$2")
                 shift 2
                 ;;
             --net)
@@ -199,16 +206,19 @@ USAGE
                 shift
                 ;; # no NIC at all
             --ssh-port)
-                SSHPORT="${2:?--ssh-port needs a number}"
+                kbl_need run "$@"
+                SSHPORT="$2"
                 SSHPORT_SET=1
                 shift 2
                 ;;
             --boot)
-                BOOT="${2:?--boot needs a mode (direct|uboot)}"
+                kbl_need run "$@"
+                BOOT="$2"
                 shift 2
                 ;;
             --bios)
-                BIOS="${2:?--bios needs a path}"
+                kbl_need run "$@"
+                BIOS="$2"
                 BIOS="$(realpath -m -s -- "$BIOS")"
                 shift 2
                 ;;
@@ -233,7 +243,8 @@ USAGE
                 shift
                 ;;
             --pcie-device)
-                PCIE_EXTRA+=("${2:?--pcie-device needs a device}")
+                kbl_need run "$@"
+                PCIE_EXTRA+=("$2")
                 shift 2
                 ;;
             --iommu)
@@ -255,7 +266,8 @@ USAGE
                 shift
                 ;;
             --dtb)
-                DTB="${2:?--dtb needs a path}"
+                kbl_need run "$@"
+                DTB="$2"
                 DTB="$(realpath -m -s -- "$DTB")"
                 shift 2
                 ;;
@@ -276,7 +288,7 @@ USAGE
                 EXTRA=("$@")
                 break
                 ;;
-            -*) die "run: unknown option '$1' (pass QEMU arguments after --)" ;;
+            -*) kbl_unknown run "$1" 'pass QEMU arguments after --' ;;
             *)
                 REST+=("$1")
                 shift

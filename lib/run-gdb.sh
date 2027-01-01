@@ -60,7 +60,8 @@ while [[ $# -gt 0 ]]; do
             exit 0
             ;;
         --port | -p)
-            PORT="${2:?--port needs a number}"
+            kbl_need attach "$@"
+            PORT="$2"
             PORT_SET=1
             shift 2
             ;;
@@ -89,7 +90,8 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --stop)
-            STOP="${2:?--stop needs text|firmware|start_kernel}"
+            kbl_need attach "$@"
+            STOP="$2"
             shift 2
             ;;
         --)
@@ -97,7 +99,7 @@ while [[ $# -gt 0 ]]; do
             PASS=("$@")
             break
             ;;
-        -*) die "attach: unknown option '$1' (pass gdb arguments after --)" ;;
+        -*) kbl_unknown attach "$1" 'pass gdb arguments after --' ;;
         *)
             REST+=("$1")
             shift

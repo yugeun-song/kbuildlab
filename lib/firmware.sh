@@ -446,7 +446,7 @@ cmd_firmware() {
                 fresh=1
                 shift
                 ;;
-            -*) die "firmware: unknown option '$1'" ;;
+            -*) kbl_unknown firmware "$1" ;;
             *)
                 words+=("$1")
                 shift

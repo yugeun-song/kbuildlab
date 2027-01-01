@@ -4,6 +4,7 @@ call ends with kbuildlab's own message and a failing status, never with a shell
 error, and leaves nothing half-made.  Runs against a registry of its own in a
 temporary directory; nothing is built, booted or fetched."""
 
+import fcntl
 import os
 import re
 import subprocess
@@ -56,6 +57,72 @@ def tree(root, tid, arch, extra=""):
     return d
 
 
+def arguments(env, root, arm):
+    """What no reading of a command line allows is refused with what would have
+    been right, before anything is written or waited for."""
+    global failed, checked
+    conf = os.path.join(arm, "tree.conf")
+    with open(conf) as f:
+        before = f.read()
+    lock = os.path.join(root, "data", "kbuildlab", "lock")
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    with open(lock, "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        for args, words in (
+            (["build", ARM, "--frehs"], ("unknown option '--frehs'", "did you mean --fresh?", "it takes --ext-only")),
+            (["build", ARM, RISCV], ("takes [TREE]", "'%s' is one too many" % RISCV)),
+            (["sync", ARM, RISCV], ("is one too many",)),
+            (["sync", "--fresh"], ("unknown option '--fresh'",)),
+            (["tags", ARM, "--no-clangdd"], ("did you mean --no-clangd?",)),
+            (["update", ARM, "--no-tag"], ("did you mean --no-tags?",)),
+            (["config", ARM, "--fragment"], ("--fragment needs a value, PATH",)),
+            (["config", ARM, "--preset-version", "--fragment", "x"], ("needs a value", "not the option --fragment")),
+            (["config", ARM, "--preset-version=7.3"], ("write its value as the next word: --preset-version 7.3",)),
+            (["drivers", "scan", ARM, "--al"], ("did you mean --all?",)),
+            (["rm", ARM, RISCV], ("is one too many",)),
+            (["mv", ARM, "a", "b"], ("'b' is one too many",)),
+            (["prune", "--force"], ("unknown option '--force'", "it takes --yes")),
+            (["prune", ARM], ("takes no arguments",)),
+            (["image", "legacy", "x"], ("'x' is one too many",)),
+        ):
+            expect(env, args, 1, *words)
+    for args, words in (
+        (["doctor", "x"], ("takes no arguments, so 'x' is one too many",)),
+        (["edit", ARM, RISCV], ("is one too many",)),
+        (["trees", "--jsno"], ("did you mean --json?",)),
+        (["inspect", ARM, "--format"], ("--format needs a value, KEY",)),
+        (["add", root, "--arch", "arm46"], ("--arch is one of arm64, riscv64, x86_64", "did you mean arm64?")),
+        (["add", root, "--upstream", "main"], ("--upstream is one of stable, mainline, not 'main'",)),
+        (["init", "--workspace"], ("--workspace needs a value, DIR",)),
+        (["run", ARM, "--kvmm"], ("unknown option '--kvmm' (pass QEMU arguments after --)", "did you mean --kvm?")),
+        (["run", ARM, "--mem"], ("run: --mem needs a value, SIZE",)),
+        (["run", ARM, "--port", "--run"], ("--port needs a value, N", "not the option --run")),
+        (["attach", ARM, "--stop"], ("--stop needs a value, WHERE: one of text, firmware",)),
+        (["drgn", ARM, "--port"], ("--port needs a value",)),
+        (["resume", "--prot", "1"], ("did you mean --port?",)),
+        (["set", ARM, "BOOT=ubot"], ("BOOT is one of direct, uboot, uefi, not 'ubot'", "did you mean uboot?")),
+        (["set", ARM, "BOOT="], ("BOOT needs a value; kbuildlab unset takes the key out",)),
+        (["set", ARM, "MEM=2G", "KASLR=yes"], ("KASLR is one of 0, 1, not 'yes'",)),
+        (["set", ARM, "MEM=2G", "GDB_PORT=70000"], ("GDB_PORT is a number from 1 to 65535",)),
+        (["set", ARM, "MEM=2G", "SRC=relative"], ("SRC is an absolute path",)),
+        (["set", ARM, "MEM=2G", "NAME=beef"], ("NAME 'beef' is not a name",)),
+        (["set", ARM, "MEM=2G", 'CMDLINE_EXTRA=a"b'], ("neither a line break nor a double quote",)),
+        (["set", ARM, "MEM"], ("'MEM' is not KEY=VALUE",)),
+        (["unset", ARM, "SRC"], ("cannot be without SRC",)),
+    ):
+        expect(env, args, 1, *words)
+    checked += 1
+    with open(conf) as f:
+        if f.read() != before:
+            failed += 1
+            print("FAIL a refused set wrote to tree.conf")
+    expect(env, ["set", ARM, "STORAG=nvme"], 0, "nothing in kbuildlab reads STORAG; did you mean STORAGE?")
+    expect(env, ["unset", ARM, "STORAG"], 0, "STORAG unset")
+    expect(env, ["set", ARM, "MEM=2G", "SMP=4"], 0, "MEM=2G", "SMP=4")
+    with open(conf, "w") as f:
+        f.write(before)
+
+
 def main():
     global failed, checked
     with tempfile.TemporaryDirectory() as root:
@@ -97,15 +164,15 @@ def main():
         expect(env, ["bootinfo", "--port", "65536"], 1, "invalid port")
         expect(env, ["bootinfo", ARM], 1, "no live guest")
         expect(env, ["firmware", "grub-efi"], 1, "pass one output path")
-        expect(env, ["dt", ARM, "--stage"], 1, "--stage needs a name")
-        expect(env, ["dt", ARM, "--stage", "nope"], 1, "no stage 'nope'")
+        expect(env, ["dt", ARM, "--stage"], 1, "--stage needs a value, NAME: one of machine, firmware")
+        expect(env, ["dt", ARM, "--stage", "nope"], 1, "--stage is one of machine", "not 'nope'")
         expect(env, ["dt", "show", ARM, "extra"], 1, "neither a registered tree nor expected here")
         expect(env, ["dt", "apply", ARM, "a", "b"], 1, "one file at a time")
         expect(env, ["dt", "diff", ARM, "a", "b", "c"], 1, "two stages or blobs at most")
         expect(env, ["dt", "detach", ARM, "--json"], 1, "belong to dt show")
         expect(env, ["dt", "edit", ARM, "--source"], 1, "belong to dt show")
         expect(env, ["dt", "apply", ARM, "--yes"], 1, "--yes belongs to dt reset")
-        expect(env, ["dt", ARM, "--boot", "bogus"], 1, "unknown boot mode")
+        expect(env, ["dt", ARM, "--boot", "bogus"], 1, "--boot is one of direct, uboot, uefi, not 'bogus'")
         expect(env, ["dt", ARM, "--board", "no-such-board"], 1, "no board")
         expect(env, ["dt", ARM, "--board", "../evil"], 1, "no board")
         expect(env, ["dt", ARM, "--board", "sifive_u"], 1, "is for riscv64")
@@ -151,6 +218,8 @@ def main():
         if left:
             failed += 1
             print("FAIL a refused probe left %s behind" % left)
+
+        arguments(env, root, arm)
 
         expect(env, ["firmware", "--bogus"], 1, "unknown option")
         expect(env, ["firmware", "show", ARM, RISCV], 1, "kbuildlab firmware [TREE]")

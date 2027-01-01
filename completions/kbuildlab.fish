@@ -13,6 +13,7 @@ function __kbuildlab_complete
     end
     set -l dirs 0
     set -l files 0
+    set -l prefix ''
     for line in ($prog __complete $args "$cur" 2>/dev/null)
         set -l parts (string split \t -- $line)
         set -l tag $parts[1]
@@ -21,6 +22,8 @@ function __kbuildlab_complete
                 set dirs 1
             case @files
                 set files 1
+            case @prefix
+                set prefix $parts[2]
             case @nospace @message ''
                 continue
             case '*'
@@ -36,10 +39,11 @@ function __kbuildlab_complete
                 end
         end
     end
-    if test $dirs -eq 1
-        __fish_complete_directories "$cur"
-    else if test $files -eq 1
-        __fish_complete_path "$cur"
+    set -l path (string replace -- "$prefix" '' "$cur")
+    if test $files -eq 1
+        __fish_complete_path "$path" | string replace -r '^' -- "$prefix"
+    else if test $dirs -eq 1
+        __fish_complete_directories "$path" | string replace -r '^' -- "$prefix"
     end
 end
 

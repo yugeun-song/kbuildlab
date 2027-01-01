@@ -5,16 +5,25 @@ command from here, and the shell completions ask it what may come next.
     cli.py help CMD
     cli.py complete WORD...    the words after `kbuildlab`; the last is the word
                                being completed, empty when a new one starts
+    cli.py option CMD WORD     what CMD takes instead of WORD, an option it has not
+    cli.py needs CMD OPTION    the value OPTION needs
+    cli.py args CMD WORD...    whether CMD takes these words (status 1: no)
+    cli.py pair KEY VALUE      whether tree.conf may hold KEY=VALUE (status 1: no)
 
 run, attach, drgn and resume print their own help (lib/run-*.sh, lib/resume.sh)
 and are described here for completion only.  tests/cli.py holds every option
 here against the parser that reads it, so neither can drift from the other.
 
+Completion offers only what the command accepts at that point: a tree once, a
+guest that runs, a board and a preset of the tree's architecture, no option that
+contradicts one already given.  Where nothing fits it says what is expected.
 Completion lines are TAG<TAB>VALUE<TAB>DESCRIPTION, or a directive: @dirs and
-@files (complete paths), @nospace (the value continues, as KEY=), @message<TAB>TEXT
-(what is expected where nothing can be listed)."""
+@files (complete paths), @prefix<TAB>TEXT (the paths come after TEXT, as in SRC=),
+@nospace (the value continues, as KEY=), @message<TAB>TEXT (what is expected, or
+why nothing can be offered)."""
 
 import difflib
+import json
 import os
 import re
 import shutil
@@ -83,8 +92,17 @@ CHOICE_DESC = {
     "uefi": "boot kernel through UEFI (EDK2/OVMF) firmware",
     "initramfs": "boot root filesystem from initramfs cpio",
     "disk": "boot root filesystem from GPT virtual disk",
+    "text": "stop at the kernel's first instruction, head.S _text (the default)",
+    "start_kernel": "stop at start_kernel, the first C code",
     "firmware": "stop gdb at U-Boot entry before relocation",
     "relocated": "stop gdb in U-Boot after relocation",
+    "virtio": "every disk a virtio block device (the default)",
+    "nvme": "one NVMe controller with a namespace per disk",
+    "emmc": "an eMMC system disk and an SD card, each behind a PCI SD host",
+    "guest": "build only the drivers the tree's guests bind, and the subsystems' own",
+    "all": "build every driver the configuration has",
+    "0": "off",
+    "1": "on",
     "status": "report containers and images owned by kbuildlab",
     "clean": "remove stopped kbuildlab containers",
     "legacy": "build the legacy toolchain container image",
@@ -95,11 +113,12 @@ CHOICE_DESC = {
 KEY_DESC = {
     "ARCH": "target architecture (arm64, riscv64, x86_64)",
     "SRC": "absolute path to kernel source checkout",
+    "NAME": "a name to call the tree by instead of its ID",
     "VERSION": "git tag or branch followed by sync",
     "UPSTREAM": "upstream repository (stable or mainline)",
     "BOOT": "boot method (direct, uboot, uefi)",
     "ROOT": "root filesystem mode (initramfs or disk)",
-    "STORAGE": "root disk bus preset (virtio, nvme, scsi, ahci)",
+    "STORAGE": "bus of every attached disk (virtio, nvme or emmc)",
     "DRIVERS": "driver build mode (guest or all)",
     "GCC": "GCC major version inside the container image",
     "LLVM": "build with clang and the LLVM tools instead of gcc: 1, -<suffix> or /<directory>/, as in kbuild",
@@ -107,31 +126,91 @@ KEY_DESC = {
     "KCFLAGS": "extra C compiler flags passed to kbuild",
     "HOSTCC_FLAGS": "extra flags appended to HOSTCC",
     "EXT_MODULES": "space-separated out-of-tree module directories",
+    "KERNEL_IMAGE_REL": "the kernel image QEMU boots, relative to the source",
     "MACHINE": "QEMU machine type",
-    "BOARD": "SoC board model from boards/",
+    "QEMU_BIN": "the QEMU binary to run",
+    "QEMU_ARGS": "extra QEMU arguments, after kbuildlab's own",
+    "CPU": "QEMU CPU model",
+    "CPU_PAGING": "CPU features that set the paging depth (e.g. la57=off, sv48=off)",
     "CONSOLE": "kernel console device (e.g. ttyS0, ttyAMA0)",
+    "CMDLINE_EXTRA": "kernel command-line words added on every boot",
     "MEM": "guest memory size (e.g. 1G, 2G)",
     "SMP": "guest vCPU count",
     "KASLR": "enable or disable KASLR (0 or 1)",
-    "KVM": "use KVM on x86_64 (0 or 1)",
     "IOMMU": "enable emulated IOMMU (0 or 1)",
+    "EMULATE": "attach the emulated controllers by default (0 or 1)",
+    "PCIE_DEVICES": "qemu -device specs, each behind a PCIe root port of its own",
+    "NIC_DEVICE": "QEMU model of the first network interface",
+    "LAN_NICS": "network interfaces on a private segment, for XDP and RDMA",
+    "SSH_PORT": "host port forwarded to the guest's port 22",
+    "GDB": "the gdb binary attach runs",
+    "GDB_BIND": "address the gdbstub listens on (default 127.0.0.1)",
     "GDB_PORT": "default TCP port for QEMU gdbstub",
     "QMP_PORT": "default TCP port for QEMU QMP monitor",
+    "INITRD": "the initramfs a run boots",
+    "ROOTFS_IMAGE": "ext4 image the system disk's root partition is made from",
+    "SYSDISK": "the GPT system disk of ROOT=disk (default disk/system.img)",
+    "BOOTPART_SIZE": "size of the system disk's boot partition",
+    "BOOTDISK": "the disk the firmware boots from",
+    "PERSIST": "attach the tree's writable disk by default (0 or 1)",
+    "PERSIST_DISK": "path of the tree's writable disk",
+    "PERSIST_SIZE": "size the writable disk is made with",
+    "EFI_LOADER": "GRUB image written to the system disk on a UEFI boot",
+    "OVMF_CODE": "UEFI firmware code image (default: from QEMU's descriptors)",
+    "OVMF_VARS": "UEFI variable store the run copies",
+    "UEFI_ENTRY": "physical address the kernel starts at after UEFI",
+    "UBOOT": "read no longer; see kbuildlab firmware",
+    "UBOOT_LOADADDR": "address U-Boot loads the kernel at",
+    "UBOOT_RDADDR": "address U-Boot loads the initramfs at",
+    "UBOOT_FDTADDR": "address U-Boot loads the attached device tree at",
+    "RAM_BASE": "first address of guest RAM, in hex",
     "DT_DIR": "directory storing the tree's custom device tree source",
-    "ROOTFS_IMAGE": "path to guest rootfs image",
-    "PERSIST_IMAGE": "path to writable persistent guest disk",
+    "GDBTOOLS_ENTRY_PA": "physical address of _text in the tree's default boot, for gdb",
+    "GDBTOOLS_BREAK_KIND": "breakpoint kind gdb uses for the first stop",
 }
+
+SWITCH = ("0", "1")
+KEY_VALUES = {
+    "ARCH": ARCHES,
+    "UPSTREAM": ("stable", "mainline"),
+    "BOOT": ("direct", "uboot", "uefi"),
+    "ROOT": ("initramfs", "disk"),
+    "STORAGE": ("virtio", "nvme", "emmc"),
+    "DRIVERS": ("guest", "all"),
+    "KASLR": SWITCH,
+    "IOMMU": SWITCH,
+    "EMULATE": SWITCH,
+    "PERSIST": SWITCH,
+}
+KEY_NUMBERS = {"GDB_PORT": 65535, "QMP_PORT": 65535, "SSH_PORT": 65535}
+KEY_DIRS = ("SRC", "DT_DIR", "EXT_MODULES")
+KEY_FILES = (
+    "BOOTDISK",
+    "EFI_LOADER",
+    "GDB",
+    "INITRD",
+    "OVMF_CODE",
+    "OVMF_VARS",
+    "PERSIST_DISK",
+    "QEMU_BIN",
+    "ROOTFS_IMAGE",
+    "SYSDISK",
+)
 
 
 class Opt:
-    def __init__(self, names, desc, value=None, kind=None, repeat=False, optional=False, when=None):
+    """An option.  when: the actions it belongs to, "a,b" ("" is no action given);
+    arch: the only architecture it works on."""
+
+    def __init__(self, names, desc, value=None, kind=None, repeat=False, optional=False, when=None, arch=None):
         self.names = names.split("|")
         self.desc = desc
         self.value = value
         self.kind = kind
         self.repeat = repeat
         self.optional = optional
-        self.when = when
+        self.when = None if when is None else when.split(",")
+        self.arch = arch
 
     def spec(self):
         s = "|".join(self.names)
@@ -141,7 +220,11 @@ class Opt:
 
 
 class Cmd:
-    def __init__(self, name, summary, usage, args=(), opts=(), notes=(), own_help=False, aliases=(), rest=None):
+    """A command.  either: options of which it takes one, "--a|--b" for each group."""
+
+    def __init__(
+        self, name, summary, usage, args=(), opts=(), notes=(), own_help=False, aliases=(), rest=None, either=()
+    ):
         self.name = name
         self.summary = summary
         self.usage = usage
@@ -151,9 +234,20 @@ class Cmd:
         self.own_help = own_help
         self.aliases = list(aliases)
         self.rest = rest
+        self.either = [set(g.split("|")) for g in either]
 
     def opt(self, word):
         return next((o for o in self.opts if word in o.names), None)
+
+    def excluded(self, used):
+        """The options those in used rule out."""
+        out = set()
+        for group in self.either:
+            if group & used:
+                out |= group - used
+        for name in used:
+            out.add("--" + name[5:] if name.startswith("--no-") else "--no-" + name[2:])
+        return out - used
 
 
 COMMANDS = [
@@ -162,6 +256,7 @@ COMMANDS = [
         "every registered tree: name, compiler, kernel, commit, .config hash, build state, guests, source",
         "[ls] [-q|--json|--narrow|--no-trunc]",
         aliases=["ls"],
+        either=["-q|--json|--narrow"],
         opts=[
             Opt("-q", "IDs only, one per line"),
             Opt("--json", "everything known about each tree, as JSON"),
@@ -174,6 +269,7 @@ COMMANDS = [
         "everything known about one tree",
         "[TREE] [--json|--format KEY]",
         args=["tree"],
+        either=["--json|--format"],
         notes=[TREE_NOTE],
         opts=[
             Opt("--json", "everything known, as JSON"),
@@ -208,6 +304,7 @@ COMMANDS = [
         "recorded trees; or record the workspace",
         "DIR --arch ARCH [--version V] [--upstream U] [--llvm] | --restore [ID...] | --workspace DIR",
         args=["initarg*"],
+        either=["--restore|--arch", "--restore|--version", "--restore|--upstream", "--restore|--llvm"],
         opts=[
             Opt("--arch", "arm64, riscv64 or x86_64", "ARCH", "arch"),
             Opt("--version", "the tag or branch to clone and follow", "VERSION", "text:a tag or branch"),
@@ -245,13 +342,18 @@ COMMANDS = [
         "write keys into a tree's tree.conf",
         "TREE KEY=VALUE...",
         args=["tree", "kv*"],
-        notes=[TREE_NOTE, "SRC is stored as an absolute path; ~ is expanded."],
+        notes=[
+            TREE_NOTE,
+            "SRC is stored as an absolute path; ~ is expanded.",
+            "A value a key cannot hold is refused. A key kbuildlab does not read is written with a warning; "
+            "GDBTOOLS_* keys are handed to gdb.",
+        ],
     ),
     Cmd(
         "unset",
         "remove keys from a tree's tree.conf",
         "TREE KEY...",
-        args=["tree", "key*"],
+        args=["tree", "ownkey*"],
         notes=[TREE_NOTE, "SRC and ARCH cannot be removed."],
     ),
     Cmd("edit", "open a tree's tree.conf in $VISUAL or $EDITOR", "[TREE]", args=["tree"], notes=[TREE_NOTE]),
@@ -287,6 +389,7 @@ COMMANDS = [
         "one pass: check, sync, keep .config, incremental build, modules, a boot on each scanned machine, indexes, then a summary",
         "[TREE...|--all] [--no-tags] [--no-clangd] [--no-warm] [--fresh]",
         args=["tree*"],
+        either=["--no-tags|--no-clangd", "--no-tags|--no-warm", "--no-tags|--fresh", "--no-clangd|--no-warm"],
         notes=[
             TREE_NOTE,
             "With no option it does all of it: the kernel and its modules, ctags, cscope, gtags, "
@@ -325,8 +428,8 @@ COMMANDS = [
         notes=[TREE_NOTE, "Fragments are applied in order and kept for future configuration runs."],
         opts=[
             Opt("--preset", "apply the automatic preset selection"),
-            Opt("--preset-version", "choose a specific release preset", "RELEASE"),
-            Opt("--fragment", "apply a kernel configuration fragment (repeatable)", "PATH", "file"),
+            Opt("--preset-version", "choose a specific release preset", "RELEASE", "release"),
+            Opt("--fragment", "apply a kernel configuration fragment (repeatable)", "PATH", "file", repeat=True),
             Opt("--reset-fragments", "clear saved custom options before applying any new fragments"),
         ],
     ),
@@ -335,6 +438,7 @@ COMMANDS = [
         "build in the container, then the tree's EXT_MODULES",
         "[TREE] [--ext-only|--fresh] [-- MAKE ARGS]",
         args=["tree"],
+        either=["--ext-only|--fresh"],
         rest="MAKE ARGS",
         notes=[
             TREE_NOTE,
@@ -352,6 +456,7 @@ COMMANDS = [
         "refresh ctags, cscope, gtags and the clangd index",
         "[TREE] [--no-clangd|--clangd-only] [--no-warm] [--fresh]",
         args=["tree"],
+        either=["--no-clangd|--clangd-only", "--no-clangd|--no-warm"],
         notes=[TREE_NOTE],
         opts=[
             Opt("--no-clangd", "only ctags, cscope and gtags"),
@@ -380,7 +485,7 @@ COMMANDS = [
             "grub-efi writes a new x86_64 EFI loader for EFI_LOADER using the host's GRUB modules.",
         ],
         opts=[
-            Opt("--all", "the firmware of every registered tree whose BOOT is uboot"),
+            Opt("--all", "the firmware of every registered tree whose BOOT is uboot", when=",show,update,build,check"),
             Opt("--fresh", "wipe the build directory first; its .config is kept", when="build"),
         ],
     ),
@@ -389,6 +494,7 @@ COMMANDS = [
         "the device tree a tree boots on: show it, edit it, build one and attach it",
         "[show|edit|apply|rebase|detach|reset|diff|probe|check] [TREE] [FILE|STAGE...] [options]",
         args=["dtarg*"],
+        either=["--source|--json"],
         notes=[
             TREE_NOTE,
             "Stages, each kept as source and blob in the tree's data directory under dt/BOOT: "
@@ -420,12 +526,13 @@ COMMANDS = [
             Opt("--board", "the device tree of a board run, boards/NAME.conf", "NAME", "board"),
             Opt(
                 "--stage",
-                "show: machine, firmware, base, custom or booted (default: the one in force)",
+                "machine, firmware, base, custom or booted (default: the one in force)",
                 "NAME",
                 "choice:" + ",".join(DT_STAGES),
+                when=",show",
             ),
-            Opt("--source", "show: print the stage's source"),
-            Opt("--json", "show: the stage's files and structure as JSON"),
+            Opt("--source", "print the stage's source", when=",show"),
+            Opt("--json", "the stage's files and structure as JSON", when=",show"),
             Opt("--yes|-y", "do not ask", when="reset"),
         ],
     ),
@@ -434,13 +541,15 @@ COMMANDS = [
         "the device drivers a tree builds: those its guests bind, or every one",
         "[show|scan|check|guest|all] [TREE...|--all] [--dropped|--json] | why SYMBOL [TREE]",
         args=["drvarg*"],
+        either=["--dropped|--json"],
         notes=[
             TREE_NOTE,
             "DRIVERS=guest in tree.conf, the default, builds the drivers the tree's guests bind and turns "
             "off every other hardware driver: a symbol defined under drivers/ or sound/ whose objects "
             "declare a device ID table, register no bus and bind by more than driver_override. A driver "
             "a preset, a configured fragment or a board's KCONFIG names stays, and so does every library "
-            "and framework: one that only unused drivers select keeps the smallest of them. DRIVERS=all "
+            "and framework a core subsystem or many directories use, and every driver that binds by a "
+            "standard's own IDs. DRIVERS=all "
             "builds every driver. ctags, cscope, gtags and clangd keep what they held before the trim: the "
             "drivers it turns off are read off a dry run (make -n) of the full answers in an objtree of "
             "their own.",
@@ -453,9 +562,9 @@ COMMANDS = [
             "To keep one more driver, apply a fragment with kbuildlab config --fragment PATH (CONFIG_IGB=m).",
         ],
         opts=[
-            Opt("--all", "every registered tree"),
-            Opt("--dropped", "show: list every driver turned off"),
-            Opt("--json", "show: the last trim's decisions as JSON"),
+            Opt("--all", "every registered tree", when=",show,scan,check,guest,all"),
+            Opt("--dropped", "list every driver turned off", when=",show"),
+            Opt("--json", "the last trim's decisions as JSON", when=",show"),
         ],
     ),
     Cmd(
@@ -475,6 +584,13 @@ COMMANDS = [
         args=["tree"],
         own_help=True,
         rest="QEMU ARGS",
+        either=[
+            "--no-kaslr|--nokaslr|--kaslr",
+            "--reset-sysdisk|--initrd",
+            "--reset-sysdisk|--no-initrd",
+            "--no-net|--ssh-port",
+            "--no-qmp|--qmp-port",
+        ],
         opts=[
             Opt("--run", "boot now instead of freezing at reset"),
             Opt(
@@ -493,7 +609,7 @@ COMMANDS = [
             ),
             Opt("--kaslr", "boot with KASLR active"),
             Opt("--no-kaslr|--nokaslr", "deterministic base (the default unless the tree's KASLR says otherwise)"),
-            Opt("--kvm", "x86 only: KVM, faster and less deterministic"),
+            Opt("--kvm", "x86 only: KVM, faster and less deterministic", arch="x86_64"),
             Opt("--no-kvm", "TCG, deterministic early-boot hardware breakpoints (the default)"),
             Opt("--initrd", "root fs image", "PATH", "file"),
             Opt("--no-initrd", "boot without a root fs (early-boot only)"),
@@ -556,9 +672,10 @@ COMMANDS = [
         "attach",
         "attach gdb (LLDB for a clang-built tree) to a running guest, stopped at head.S _text by default",
         "[TREE] [options] [-- GDB ARGS]",
-        args=["tree"],
+        args=["live"],
         own_help=True,
         rest="GDB ARGS",
+        either=["--no-bootbreak|--raw|--bootbreak", "--no-bootbreak|--raw|--stop"],
         opts=[
             Opt("--no-bootbreak|--raw", "attach without running to _text (an already-booted guest)"),
             Opt("--bootbreak", "run to _text first (the default)"),
@@ -579,7 +696,7 @@ COMMANDS = [
         "drgn",
         "attach drgn to a running guest over QMP",
         "[TREE] [options] [-- DRGN ARGS]",
-        args=["tree"],
+        args=["live"],
         own_help=True,
         rest="DRGN ARGS",
         opts=[
@@ -602,7 +719,7 @@ COMMANDS = [
         "bootinfo",
         "save the running kernel's hardware description",
         "[TREE] [--port N]",
-        args=["tree"],
+        args=["live"],
         opts=[Opt("--port|-p", "pick the guest by its gdb port", "N", "port")],
         notes=["Use a booted kbuildlab guest with QMP. Prints the new snapshot directory."],
     ),
@@ -610,7 +727,7 @@ COMMANDS = [
         "resume",
         "resume a guest a dead debugger left paused",
         "[TREE] [options]",
-        args=["tree"],
+        args=["live"],
         own_help=True,
         opts=[
             Opt("--port|-p", "pick the guest by its gdb port", "N", "port"),
@@ -681,6 +798,17 @@ def _wrap(text, width, indent):
     return lines or [""]
 
 
+def _only(o):
+    actions = [w for w in o.when or () if w]
+    return "%s only: " % " and ".join(actions) if 0 < len(actions) < 3 else ""
+
+
+def _key_rows():
+    for k in sorted(KEY_DESC):
+        if k != "UBOOT":
+            yield k, KEY_DESC[k]
+
+
 def render_help(cmd, color=None):
     use_color = _use_color() if color is None else color
     b = "\x1b[1m" if use_color else ""
@@ -695,7 +823,7 @@ def render_help(cmd, color=None):
     out.extend("  " + line for line in _wrap(cmd.summary, w, 2))
     if cmd.aliases:
         out.append("  %s(also: %s)%s" % (d, ", ".join("kbuildlab " + a for a in cmd.aliases), r))
-    rows = [(o.spec(), (("%s only: " % o.when) if o.when else "") + o.desc) for o in cmd.opts]
+    rows = [(o.spec(), _only(o) + o.desc) for o in cmd.opts]
     if cmd.rest:
         rows.append(("-- " + cmd.rest, "passed straight to " + cmd.rest.split()[0].lower()))
     if rows:
@@ -710,6 +838,13 @@ def render_help(cmd, color=None):
             else:
                 out.append("  %s%s%s%s%s" % (c, spec, r, " " * (col - len(spec)), body[0]))
                 out.extend("  " + " " * col + line for line in body[1:])
+    if cmd.name == "set":
+        out.append("")
+        out.append("%sKeys:%s" % (y, r))
+        for k, desc in _key_rows():
+            body = _wrap(desc, w, 24)
+            out.append("  %s%s%s%s%s" % (c, k, r, " " * (22 - len(k)), body[0]))
+            out.extend(" " * 24 + line for line in body[1:])
     if cmd.notes:
         out.append("")
         out.append("%sNotes:%s" % (y, r))
@@ -744,11 +879,153 @@ def cmd_suggest(args):
     return 0
 
 
+# ----------------------------------------------------------------------------- refusals
+
+
+def _close(word, among, n=3):
+    """Those of among that word is most likely a slip of: the nearest, and any
+    other about as near."""
+    near = difflib.get_close_matches(word, sorted(among), n=n, cutoff=0.6)
+    ratio = [difflib.SequenceMatcher(None, x, word).ratio() for x in near]
+    return [x for x, r in zip(near, ratio) if r >= ratio[0] - 0.05]
+
+
+def cmd_option(args):
+    """What a command takes, for the message that refuses an option it has not."""
+    c = BY_NAME.get(args[0]) if len(args) == 2 else None
+    if c is None:
+        return 1
+    names = [n for o in c.opts for n in o.names]
+    close = _close(args[1].split("=", 1)[0], names)
+    if "=" in args[1] and args[1].split("=", 1)[0] in names:
+        print("       write its value as the next word: %s" % args[1].replace("=", " ", 1))
+    elif close:
+        print("       did you mean %s?" % " or ".join(close))
+    if names:
+        body = "it takes " + " ".join(o.names[0] for o in c.opts)
+        print("\n".join("       " + line for line in _wrap(body, _term_width(), 7)))
+        print("       kbuildlab %s --help says what each does" % c.name)
+    return 0
+
+
+def _choices(kind):
+    if (kind or "").startswith("choice:"):
+        return kind.split(":", 1)[1].split(",")
+    if kind == "arch":
+        return ARCHES
+    return ()
+
+
+def cmd_needs(args):
+    c = BY_NAME.get(args[0]) if len(args) == 2 else None
+    o = c.opt(args[1]) if c else None
+    if o is None or not o.value:
+        return 1
+    said = _choices(o.kind)
+    print("a value, %s: %s" % (o.value, "one of " + ", ".join(said) if said else o.desc))
+    return 0
+
+
+def _args_error(cmd, words):
+    """Why cmd cannot be called with words, or None.  What only the command can
+    tell (whether a tree exists, which options go together) it says itself."""
+    pos, i = [], 0
+    while i < len(words):
+        w = words[i]
+        o = cmd.opt(w)
+        if w == "--" and cmd.rest:
+            break
+        if o is not None and o.value:
+            value = words[i + 1] if i + 1 < len(words) else ""
+            if not value or re.match(r"--[a-z]", value):
+                return "NEED", w, value
+            said = _choices(o.kind)
+            if said and value not in said and not (o.kind == "arch" and value == "aarch64"):
+                close = _close(value, said, 1)
+                hint = "; did you mean %s?" % close[0] if close else ""
+                return "SAY", "%s is one of %s, not '%s'%s" % (w, ", ".join(said), value, hint), ""
+            i += 1
+        elif o is None and w.startswith("-") and w != "-":
+            return "UNKNOWN", w, ""
+        elif o is None:
+            pos.append(w)
+        i += 1
+    if cmd.name == "trees" and pos[:1] in (["ls"], ["list"]):
+        pos = pos[1:]
+    if len(pos) > len(cmd.args) and not (cmd.args and cmd.args[-1].endswith("*")):
+        takes = "takes no arguments" if not cmd.args else "takes " + (cmd.usage.split(" [-")[0].split(" [option")[0])
+        return "SAY", "%s, so '%s' is one too many" % (takes, pos[len(cmd.args)]), ""
+    return None
+
+
+def cmd_args(args):
+    """For the dispatcher: refuse a wrong call before it waits for the lock."""
+    c = BY_NAME.get(args[0]) if args else None
+    why = _args_error(c, args[1:]) if c and not c.own_help else None
+    if why is None:
+        return 0
+    print("\n".join(why))
+    return 1
+
+
+def _pair_error(key, value):
+    """Why tree.conf cannot hold key=value, or None."""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+        return "'%s' is not a key name" % key
+    if "\n" in value or '"' in value:
+        return "%s: a value holds neither a line break nor a double quote" % key
+    if not value and (key in KEY_VALUES or key in KEY_NUMBERS):
+        return "%s needs a value; kbuildlab unset takes the key out" % key
+    if key in KEY_VALUES and value not in KEY_VALUES[key]:
+        close = _close(value, KEY_VALUES[key], 1)
+        return "%s is one of %s, not '%s'%s" % (
+            key,
+            ", ".join(KEY_VALUES[key]),
+            value,
+            "; did you mean %s?" % close[0] if close else "",
+        )
+    if key in KEY_NUMBERS and not (re.fullmatch(r"[1-9][0-9]*", value) and int(value) <= KEY_NUMBERS[key]):
+        return "%s is a number from 1 to %d, not '%s'" % (key, KEY_NUMBERS[key], value)
+    return None
+
+
+def cmd_pair(args):
+    if len(args) != 2:
+        return 2
+    key, value = args
+    why = _pair_error(key, value)
+    if why:
+        print(why)
+        return 1
+    if key not in KEY_DESC and not key.startswith("GDBTOOLS_") and key not in _code_keys():
+        close = _close(key.upper(), KEY_DESC, 1)
+        print("nothing in kbuildlab reads %s%s" % (key, "; did you mean %s?" % close[0] if close else ""))
+    return 0
+
+
 # ----------------------------------------------------------------------------- completion
+
+ACTIONS = {
+    "drivers": DRV_ACTIONS,
+    "dt": DT_ACTIONS,
+    "firmware": FW_ACTIONS,
+    "containers": ("status", "clean"),
+}
+LINES = []
 
 
 def _emit(tag, value, desc=""):
-    print("%s\t%s\t%s" % (tag, value, " ".join(str(desc).split())))
+    LINES.append("%s\t%s\t%s" % (tag, value, " ".join(str(desc).split())))
+
+
+def _direct(name, text=""):
+    line = name + ("\t" + " ".join(text.split(" ")) if text else "")
+    if line not in LINES:
+        LINES.append(line)
+
+
+def _message(text):
+    _direct("@message", text)
 
 
 def _tree_dir(word):
@@ -756,6 +1033,37 @@ def _tree_dir(word):
     completing a path argument never needs the tree it lies in)."""
     tid = treeinfo.resolve(word)
     return os.path.join(treeinfo.TREES, tid) if tid else None
+
+
+def _here():
+    """The tree a command without TREE takes: the one whose source holds the
+    working directory or lies in it, else the only one registered."""
+    every = treeinfo.ids()
+    try:
+        cwd = os.path.realpath(os.getcwd())
+    except OSError:
+        cwd = ""
+    above, below = [], []
+    for t in every:
+        src = treeinfo.norm_src(treeinfo.conf_get(os.path.join(treeinfo.TREES, t), "SRC") or "")
+        src = os.path.realpath(src) if src else ""
+        if not src or not cwd:
+            continue
+        if (cwd + "/").startswith(src + "/"):
+            above.append((len(src), t))
+        elif (src + "/").startswith(cwd + "/"):
+            below.append(t)
+    tid = max(above)[1] if above else below[0] if len(below) == 1 else every[0] if len(every) == 1 else None
+    return os.path.join(treeinfo.TREES, tid) if tid else None
+
+
+def _tree_given(pos):
+    return next((d for d in map(_tree_dir, pos) if d), None) or _here()
+
+
+def _arch(pos):
+    tdir = _tree_given(pos)
+    return treeinfo.conf_get(tdir, "ARCH") if tdir else None
 
 
 def _conf_keys(tdir):
@@ -788,65 +1096,164 @@ def _live():
     return rows
 
 
+def _boards(arch):
+    d = os.path.join(REPO, "boards")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+        p = os.path.join(d, f)
+        if f.endswith(".conf") and arch in (None, treeinfo.conf_file_get(p, "ARCH")):
+            yield f[:-5], treeinfo.conf_file_get(p, "ARCH") or "?", treeinfo.conf_file_get(p, "MACHINE") or ""
+
+
+def _releases(pos):
+    """The release presets of the tree's architecture, the automatic pick marked."""
+    import preset
+
+    tdir = _tree_given(pos)
+    arch = treeinfo.conf_get(tdir, "ARCH") if tdir else None
+    with open(os.path.join(REPO, "presets", "releases.json"), encoding="utf-8") as f:
+        catalog = json.load(f)
+    auto = kernel = None
+    if tdir:
+        src = treeinfo.norm_src(treeinfo.conf_get(tdir, "SRC") or "")
+        kernel = treeinfo.makefile_version(src) if src else None
+        number = re.match(r"\d+\.\d+(?:\.\d+)?", kernel or "")
+        if number:
+            whole = number.group(0) if number.group(0).count(".") == 2 else number.group(0) + ".0"
+            auto = preset.choose(catalog, whole, arch, None)[0]
+    for version, profile in catalog.items():
+        archs = [a for a in ARCHES if a in profile]
+        if arch and arch not in archs:
+            continue
+        note = "what kbuildlab picks for Linux %s" % kernel if version == auto else "for " + ", ".join(archs)
+        _emit("value", version, note)
+
+
+def _symbols(cur):
+    """Kconfig symbols the last trim of a tree here judged."""
+    prefix = "CONFIG_" if cur.startswith("CONFIG_") else ""
+    want = cur[len(prefix) :]
+    here = _here()
+    dirs = [here] if here else [os.path.join(treeinfo.TREES, t) for t in treeinfo.ids()]
+    said = {}
+    for tdir in dirs:
+        path = os.path.join(treeinfo.DATA, "trees", os.path.basename(tdir), "drivers", "trim.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                trim = json.load(f)
+        except (OSError, ValueError):
+            continue
+        name = treeinfo.conf_get(tdir, "NAME") or treeinfo.label(os.path.basename(tdir))
+        for key, note in (
+            ("needed", "bound"),
+            ("named", "named"),
+            ("subsystem", "kept, a subsystem's own"),
+            ("held", "held on"),
+            ("restored", "given back"),
+            ("kept_libraries", "kept"),
+            ("dropped", "off"),
+            ("libraries", "off, a library"),
+        ):
+            for sym in trim.get(key, ()):
+                if sym.startswith(want) and name not in said.setdefault(sym, {}):
+                    said[sym][name] = note
+    for sym, notes in sorted(said.items()):
+        by_note = {}
+        for name, note in notes.items():
+            by_note.setdefault(note, []).append(name)
+        _emit("value", prefix + sym, "; ".join("%s: %s" % (n, ", ".join(t)) for n, t in by_note.items()))
+
+
+def _pair_values(cur, tdir):
+    """What may follow KEY= in a tree.conf."""
+    key, _, typed = cur.partition("=")
+    now = treeinfo.conf_get(tdir, key) if tdir else None
+    if key in KEY_VALUES:
+        for v in KEY_VALUES[key]:
+            _emit("value", "%s=%s" % (key, v), "; ".join(x for x in ("now" if v == now else "", _desc(key, v)) if x))
+    elif key == "MACHINE" or key not in KEY_DESC or key in KEY_NUMBERS or key not in KEY_DIRS + KEY_FILES:
+        if now is not None and now != "":
+            _emit("value", "%s=%s" % (key, now), "now")
+        _message(KEY_DESC.get(key, "a value for %s" % key))
+    else:
+        _direct("@prefix", key + "=")
+        _direct("@dirs" if key in KEY_DIRS else "@files")
+
+
+def _desc(key, value):
+    if key in ("KASLR", "IOMMU", "EMULATE", "PERSIST"):
+        return "on" if value == "1" else "off"
+    return ARCH_DESC.get(value) or CHOICE_DESC.get(value, "")
+
+
+def _trees(kind, pos, cur):
+    guests = treeinfo.guests()
+    live = {os.path.realpath(t): len(g) for t, g in guests.items()}
+    every = treeinfo.ids()
+    given = {os.path.basename(d) for d in map(_tree_dir, pos) if d}
+    infos = [treeinfo.info(t, live, every=every, describe=False) for t in every]
+    names = Counter(b["name"] for b in infos)
+    offered = 0
+    for b in infos:
+        g = live.get(os.path.realpath(b["config"]))
+        if b["id"] in given or (kind == "live" and not g):
+            continue
+        offered += 1
+        desc = "  ".join(
+            x
+            for x in (
+                b["arch"] or "?",
+                b["release"] or b["version"] or b["ref"],
+                treeinfo.display_cc(b),
+                "commit " + b["commit"][:12] if b["commit"] else None,
+                "built " + b["build_commit"][:12] if b["build_commit"] and b["build_commit"] != b["commit"] else None,
+                "config " + b["config_hash"][:12] if b["config_hash"] else None,
+                "%d guest%s" % (g, "s" if g > 1 else "") if g else None,
+            )
+            if x
+        )
+        named = b["name"] if treeinfo.valid_name(b["name"]) else None
+        label = b["label"]
+        id_match = bool(cur) and b["id"].startswith(cur.lower())
+        if kind != "treeid" and named and names[named] == 1 and not id_match:
+            _emit("tree", named, "%s  %s" % (label, desc))
+        else:
+            if id_match:
+                label = b["id"] if len(cur) > len(label) else label
+                label = cur + label[len(cur) :]
+            _emit("tree", label, ("%s  " % named if named else "") + desc)
+    if kind == "live" and not offered:
+        _message("no live guest (kbuildlab run starts one)")
+    elif not every:
+        _message("no tree is registered (kbuildlab init and kbuildlab add register one)")
+    if kind == "tree" and (cur.startswith(("/", ".", "~")) or not every):
+        _direct("@dirs")
+
+
 def _values(kind, pos, cur):
     """Candidates for one argument of the given kind."""
     if kind.startswith("choice:"):
         for v in kind.split(":", 1)[1].split(","):
             _emit("value", v, CHOICE_DESC.get(v, ""))
-    elif kind in ("tree", "treeid"):
-        live = {os.path.realpath(t): len(g) for t, g in treeinfo.guests().items()}
-        every = treeinfo.ids()
-        infos = [treeinfo.info(t, live, every=every, describe=False) for t in every]
-        names = Counter(b["name"] for b in infos)
-        for b in infos:
-            g = live.get(os.path.realpath(b["config"]))
-            desc = "  ".join(
-                x
-                for x in (
-                    b["arch"] or "?",
-                    b["release"] or b["version"] or b["ref"],
-                    treeinfo.display_cc(b),
-                    "commit " + b["commit"][:12] if b["commit"] else None,
-                    "built " + b["build_commit"][:12]
-                    if b["build_commit"] and b["build_commit"] != b["commit"]
-                    else None,
-                    "config " + b["config_hash"][:12] if b["config_hash"] else None,
-                    "%d guest%s" % (g, "s" if g > 1 else "") if g else None,
-                )
-                if x
-            )
-            named = b["name"] if treeinfo.valid_name(b["name"]) else None
-            label = b["label"]
-            id_match = bool(cur) and b["id"].startswith(cur.lower())
-            if kind == "tree" and named and names[named] == 1 and not id_match:
-                _emit("tree", named, "%s  %s" % (label, desc))
-            else:
-                if id_match:
-                    label = b["id"] if len(cur) > len(label) else label
-                    label = cur + label[len(cur) :]
-                _emit("tree", label, ("%s  " % named if named else "") + desc)
-        if kind == "tree" and (cur.startswith(("/", ".", "~")) or not every):
-            print("@dirs")
+    elif kind in ("tree", "treeid", "live"):
+        _trees(kind, pos, cur)
     elif kind == "dir":
-        print("@dirs")
+        _direct("@dirs")
     elif kind == "file":
-        print("@files")
+        _direct("@files")
     elif kind == "arch":
         for a in ARCHES:
             _emit("value", a, ARCH_DESC.get(a, ""))
+    elif kind == "release":
+        _releases(pos)
     elif kind == "board":
-        d = os.path.join(REPO, "boards")
-        for f in sorted(os.listdir(d)) if os.path.isdir(d) else ():
-            if f.endswith(".conf"):
-                p = os.path.join(d, f)
-                _emit(
-                    "value",
-                    f[:-5],
-                    "%s %s" % (treeinfo.conf_file_get(p, "ARCH") or "?", treeinfo.conf_file_get(p, "MACHINE") or ""),
-                )
+        arch = _arch(pos)
+        for name, its, machine in _boards(arch):
+            _emit("value", name, "%s %s" % (its, machine))
+        if not any(True for _ in _boards(arch)):
+            _message("no board in boards/ is %s" % arch)
     elif kind == "labid":
         lab = os.path.join(REPO, "lab", "trees")
-        have = set(treeinfo.ids())
+        have = set(treeinfo.ids()) | set(pos)
         rec = (
             sorted(
                 d
@@ -865,19 +1272,27 @@ def _values(kind, pos, cur):
                 d,
                 "recorded in lab/trees: %s %s" % (b, treeinfo.conf_get(os.path.join(lab, d), "VERSION") or ""),
             )
-    elif kind in ("key", "kv"):
+        if not rec:
+            _message("every tree recorded in lab/trees is registered")
+    elif kind in ("key", "ownkey", "kv"):
         tdir = _tree_dir(pos[0]) if pos else None
+        if kind == "kv" and "=" in cur:
+            _pair_values(cur, tdir)
+            return
         have = _conf_keys(tdir)
+        given = {w.partition("=")[0] for w in pos[1:]} | ({"SRC", "ARCH"} if kind == "ownkey" else set())
         keys = sorted(set(have) | (_code_keys() if kind == "kv" else set()))
         for k in keys:
+            if k in given or (k == "UBOOT" and k not in have):
+                continue
             desc = KEY_DESC.get(k, "")
             if k in have:
-                desc = ("set: " + desc) if desc else "set"
+                desc = "now %s%s" % (treeinfo.conf_get(tdir, k) or "empty", "; " + desc if desc else "")
             _emit("key", k + ("=" if kind == "kv" else ""), desc)
         if kind == "kv":
-            print("@nospace")
+            _direct("@nospace")
     elif kind == "fkey":
-        tdir = _tree_dir(pos[0]) if pos else None
+        tdir = _tree_given(pos)
         tid = os.path.basename(tdir) if tdir else (treeinfo.ids() or [None])[0]
         keys = set(treeinfo.info(tid, {}).keys()) - {"problems", "guests"} if tid else set()
         for k in sorted(keys | set(_conf_keys(tdir))):
@@ -889,39 +1304,45 @@ def _values(kind, pos, cur):
             if port:
                 _emit("value", port, "%s, %s%s" % (tree, g.get("boot") or "?", ", frozen" if g.get("frozen") else ""))
         if not rows:
-            print("@message\tno live guest (kbuildlab run starts one)")
+            _message("no live guest (kbuildlab run starts one)")
     elif kind == "drvarg":
         if pos[:1] == ["why"] and len(pos) == 1:
-            print("@message\ta Kconfig symbol, such as ICE or CONFIG_ICE")
+            if len(cur) > 1:
+                _symbols(cur)
+            if not LINES:
+                _message("a Kconfig symbol, such as IGB or CONFIG_IGB; two letters list those the last trim judged")
             return
         if not pos:
             for a in DRV_ACTIONS:
                 _emit("value", a, DRV_ACTION_DESC.get(a, ""))
-        _values("tree", pos, cur)
+        if pos[:1] != ["why"] or len(pos) == 2:
+            _values("tree", pos, cur)
     elif kind in ("fwarg", "dtarg"):
         actions = FW_ACTIONS if kind == "fwarg" else DT_ACTIONS
         descs = FW_ACTION_DESC if kind == "fwarg" else DT_ACTION_DESC
         act = pos[0] if pos and pos[0] in actions else None
         if act == "grub-efi":
-            print("@files")
+            _direct("@files")
             return
         if not pos:
             for a in actions:
                 _emit("value", a, descs.get(a, ""))
         if kind == "dtarg" and act == "diff":
             for st in DT_STAGES:
-                _emit("value", st, DT_STAGE_DESC.get(st, ""))
-        if kind == "dtarg" and act == "apply" and len(pos) >= 2:
-            print("@files")
+                if st not in pos:
+                    _emit("value", st, DT_STAGE_DESC.get(st, ""))
+        if kind == "dtarg" and act in ("apply", "rebase") and len(pos) >= 2:
+            _direct("@files")
             return
-        _values("tree", pos, cur)
-        if kind == "dtarg" and act == "apply":
-            print("@files")
+        if kind == "fwarg" or not any(map(_tree_dir, pos)):
+            _values("tree", pos, cur)
+        if kind == "dtarg" and act in ("apply", "rebase", "diff"):
+            _direct("@files")
     elif kind == "cmd":
         for c in COMMANDS:
             _emit("command", c.name, c.summary)
     elif ":" in kind:
-        print("@message\t%s" % kind.split(":", 1)[1])
+        _message(kind.split(":", 1)[1])
 
 
 def _slot(cmd, n):
@@ -933,24 +1354,10 @@ def _slot(cmd, n):
     return None
 
 
-def cmd_complete(words):
-    if not words:
-        words = [""]
-    cur, prior = words[-1], words[:-1]
-    if not prior:
-        for c in COMMANDS:
-            _emit("command", c.name, c.summary)
-            for a in c.aliases:
-                _emit("command", a, "same as %s" % c.name)
-        return 0
-    cmd = BY_NAME.get(prior[0])
-    if cmd is None:
-        return 0
-    rest = prior[1:]
-    if "--" in rest:
-        print("@files")
-        return 0
-    pos, used, i, pending = [], set(), 0, None
+def _read(cmd, rest):
+    """The positional words of rest, the options in it, and the option whose
+    value comes next."""
+    pos, used, i = [], set(), 0
     while i < len(rest):
         w = rest[i]
         o = cmd.opt(w)
@@ -958,38 +1365,91 @@ def cmd_complete(words):
             used.update(o.names)
             if o.value:
                 if i + 1 == len(rest):
-                    pending = o
-                    break
+                    return pos, used, o
                 if not o.optional or rest[i + 1].isdigit() or (o.kind == "board" and not rest[i + 1].startswith("-")):
                     i += 1
         elif not w.startswith("-"):
             pos.append(w)
         i += 1
+    return pos, used, None
+
+
+def _complete(words):
+    cur, prior = words[-1], words[:-1]
+    if not prior:
+        for c in COMMANDS:
+            _emit("command", c.name, c.summary)
+            for a in c.aliases:
+                _emit("command", a, "same as %s" % c.name)
+        return
+    cmd = BY_NAME.get(prior[0])
+    if cmd is None:
+        hints = _suggest(prior[0])
+        _message("no command '%s'%s" % (prior[0], "; did you mean %s?" % " or ".join(hints) if hints else ""))
+        return
+    rest = prior[1:]
+    if "--" in rest:
+        _direct("@files")
+        return
+    pos, used, pending = _read(cmd, rest)
     if pending is not None:
-        _values(pending.kind or "", pos, cur)
+        _values(pending.kind or "text:" + pending.desc, pos, cur)
         if pending.optional:
             _list_opts(cmd, used, pos)
-        return 0
-    if not cur.startswith("-"):
-        kind = _slot(cmd, len(pos))
-        if kind == "initarg":
-            kind = "labid" if "--restore" in used else ("dir" if not pos else None)
-        if kind:
-            _values(kind, pos, cur)
+        return
+    slot = _slot(cmd, len(pos))
+    if slot == "initarg":
+        slot = "labid" if "--restore" in used else (None if pos or "--workspace" in used else "dir")
+    if not cur.startswith("-") and slot:
+        if pos and cmd.args[0] == "tree" and len(cmd.args) > 1 and not _tree_dir(pos[0]) and not os.path.exists(pos[0]):
+            _message("'%s' is neither the ID or NAME of a registered tree nor a path" % pos[0])
+        elif "--all" not in used:
+            _values(slot, pos, cur)
+        elif not pos and cmd.name in ACTIONS:
+            for a in ACTIONS[cmd.name]:
+                _emit("value", a, {**DRV_ACTION_DESC, **FW_ACTION_DESC}.get(a, ""))
     _list_opts(cmd, used, pos)
     if cmd.rest:
         _emit("option", "--", "the rest is passed straight to " + cmd.rest.split()[0].lower())
-    return 0
 
 
 def _list_opts(cmd, used, pos):
+    actions = ACTIONS.get(cmd.name, ())
+    act = next((w for w in pos if w in actions), "")
+    out = cmd.excluded(used)
+    arch = _arch(pos) if any(o.arch for o in cmd.opts) else None
+    tree = any(map(_tree_dir, pos))
     for o in cmd.opts:
-        if o.when and o.when not in pos:
+        if o.when is not None and act not in o.when:
             continue
         if used.intersection(o.names) and not o.repeat:
             continue
+        if out.intersection(o.names) or (o.arch and arch and o.arch != arch) or ("--all" in o.names and tree):
+            continue
         for n in o.names:
             _emit("option", n, o.desc)
+
+
+def cmd_complete(words):
+    words = words or [""]
+    try:
+        _complete(words)
+        values = [x.split("\t")[1] for x in LINES if not x.startswith("@")]
+        paths = any(x.startswith(("@dirs", "@files")) for x in LINES)
+        said = any(x.startswith("@message") for x in LINES)
+        cur = words[-1]
+        if not values and not paths and not said:
+            _message("kbuildlab %s takes nothing more" % " ".join(w for w in words[:1] if w))
+        elif cur and not paths and not said and not any(v.startswith(cur) for v in values):
+            close = _close(cur, values)
+            _message(
+                "nothing here starts with '%s'%s" % (cur, "; did you mean %s?" % " or ".join(close) if close else "")
+            )
+    except Exception as e:  # noqa: BLE001 - a completion never shows a traceback mid-line
+        LINES.clear()
+        _message("completion failed: %s: %s" % (type(e).__name__, e))
+    print("\n".join(LINES))
+    return 0
 
 
 def main(argv):
@@ -1000,11 +1460,9 @@ def main(argv):
         return cmd_help(argv[1:])
     if argv[0] == "suggest":
         return cmd_suggest(argv[1:])
-    if argv[0] == "complete":
-        try:
-            return cmd_complete(argv[1:])
-        except Exception:  # a completion never shows a traceback mid-line
-            return 0
+    actions = {"complete": cmd_complete, "option": cmd_option, "needs": cmd_needs, "pair": cmd_pair, "args": cmd_args}
+    if argv[0] in actions:
+        return actions[argv[0]](argv[1:])
     print("cli.py: unknown action '%s'" % argv[0], file=sys.stderr)
     return 2
 

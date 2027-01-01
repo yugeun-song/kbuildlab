@@ -39,6 +39,19 @@ die() {
     exit 1
 }
 warn() { printf '%skbuildlab:%s %s\n' "$KBL_EY" "$KBL_E0" "$*" >&2; }
+# The refusals of a command's option loop.  lib/cli.py, which knows every option,
+# says what would have been right.
+kbl_unknown() { # kbl_unknown COMMAND WORD [NOTE]
+    local more
+    more="$(python3 "$KBL_REPO/lib/cli.py" option "$1" "$2" 2>/dev/null)"
+    die "$1: unknown option '$2'${3:+ ($3)}${more:+$'\n'$more}"
+}
+kbl_need() { # kbl_need COMMAND OPTION [VALUE]...: OPTION must be followed by its value
+    local more
+    [[ -z "${3:-}" || "$3" == --[a-z]* ]] || return 0
+    more="$(python3 "$KBL_REPO/lib/cli.py" needs "$1" "$2" 2>/dev/null)"
+    die "$1: $2 needs ${more:-a value}${3:+, not the option $3}"
+}
 say() {
     local s="$*"
     if [[ -n "$KBL_C" && "$s" =~ ^([^[:space:]]+([[:space:]][^[:space:]]+){0,2})([[:space:]]{2,}.*)$ ]]; then

@@ -518,7 +518,7 @@ cmd_update() {
                 tagsopt+=("$1")
                 shift
                 ;;
-            -*) die "update: unknown option '$1'" ;;
+            -*) kbl_unknown update "$1" ;;
             *)
                 names+=("$1")
                 shift

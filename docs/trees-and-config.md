@@ -61,6 +61,10 @@ kbuildlab rm ID [--purge] [--yes]           unregister; --purge also deletes the
 kbuildlab prune                             remove trees whose source is gone and orphaned data
 ```
 
+`set` checks every pair before it writes the first, so a refused pair leaves
+`tree.conf` as it was. A value that a key cannot hold (`BOOT=uefy`) is refused with
+the values it can; a key that kbuildlab does not read is written with a warning.
+
 `ls --no-trunc` prints full tree IDs, commit IDs, and configuration hashes.
 `ls --narrow` prints one block per tree, with distinct source and build commits.
 `ls -q` prints IDs only. `ls --json` includes Git descriptions and separate

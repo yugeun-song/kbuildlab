@@ -1,11 +1,12 @@
 #compdef kbuildlab
 # zsh completion for kbuildlab.  It asks kbuildlab itself (`kbuildlab __complete`,
 # lib/cli.py) what may come next, so the candidates follow the checkout: commands,
-# options, registered trees, tree.conf keys and the ports of live guests.
+# options, registered trees, tree.conf keys and their values and the ports of live
+# guests, or a line that says what is expected where nothing can be offered.
 
 _kbuildlab() {
     local -a reply cmds opts trees keys vals
-    local line tag rest value desc dirs=0 files=0 nospace=0 msg= ret=1
+    local line tag rest value desc dirs=0 files=0 nospace=0 prefix= msg= ret=1
     reply=("${(@f)$("${words[1]}" __complete "${(@)words[2,CURRENT]}" 2>/dev/null)}")
     for line in $reply; do
         tag=${line%%$'\t'*}
@@ -13,6 +14,7 @@ _kbuildlab() {
         case $tag in
             @dirs) dirs=1; continue ;;
             @files) files=1; continue ;;
+            @prefix) prefix=$rest; continue ;;
             @nospace) nospace=1; continue ;;
             @message) msg=$rest; continue ;;
             '') continue ;;
@@ -38,10 +40,11 @@ _kbuildlab() {
             _describe -t keys 'key' keys && ret=0
         fi
     fi
-    (( dirs )) && _files -/ && ret=0
-    (( files )) && _files && ret=0
     (( $#opts )) && _describe -t options 'option' opts && ret=0
     [[ -n $msg ]] && _message -r "$msg"
+    [[ -n $prefix ]] && compset -P "${(b)prefix}"
+    (( dirs )) && _files -/ && ret=0
+    (( files )) && _files && ret=0
     return ret
 }
 

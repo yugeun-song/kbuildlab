@@ -42,7 +42,8 @@ while [[ $# -gt 0 ]]; do
             exit 0
             ;;
         --port | -p)
-            PORT="${2:?--port needs a number}"
+            kbl_need resume "$@"
+            PORT="$2"
             PORT_SET=1
             shift 2
             ;;
@@ -58,7 +59,7 @@ while [[ $# -gt 0 ]]; do
             FORCE=1
             shift
             ;;
-        -*) die "resume: unknown option '$1'" ;;
+        -*) kbl_unknown resume "$1" ;;
         *)
             REST+=("$1")
             shift

@@ -369,7 +369,7 @@ _containers_clean() {
         case "$a" in
             --images) drop_images=1 ;;
             --dangling) drop_dangling=1 ;;
-            *) die "containers clean: unknown option '$a' (known: --images, --dangling)" ;;
+            *) kbl_unknown containers "$a" ;;
         esac
     done
     local busy=0

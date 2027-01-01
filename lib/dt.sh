@@ -828,12 +828,13 @@ cmd_bootinfo() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --port | -p)
-                port="${2:?bootinfo: --port needs a number}"
+                kbl_need bootinfo "$@"
+                port="$2"
                 [[ "$port" =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || die "bootinfo: invalid port '$port'"
                 selected=1
                 shift 2
                 ;;
-            -*) die "bootinfo: unknown option '$1'" ;;
+            -*) kbl_unknown bootinfo "$1" ;;
             *)
                 [[ -z "$tree" ]] || die "bootinfo: pass one tree"
                 tree="$(kbl_tree "$1")" || return 1
@@ -863,15 +864,18 @@ cmd_dt() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --boot)
-                boot="${2:?--boot needs a mode}"
+                kbl_need dt "$@"
+                boot="$2"
                 shift 2
                 ;;
             --board)
-                board="${2:?--board needs a name}"
+                kbl_need dt "$@"
+                board="$2"
                 shift 2
                 ;;
             --stage)
-                stage="${2:?--stage needs a name}"
+                kbl_need dt "$@"
+                stage="$2"
                 shift 2
                 ;;
             --source)
@@ -886,7 +890,7 @@ cmd_dt() {
                 yes=1
                 shift
                 ;;
-            -*) die "dt: unknown option '$1'" ;;
+            -*) kbl_unknown dt "$1" ;;
             *)
                 words+=("$1")
                 shift

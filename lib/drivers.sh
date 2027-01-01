@@ -368,7 +368,7 @@ cmd_drivers() {
                 flags+=("$1")
                 shift
                 ;;
-            -*) die "drivers: unknown option '$1'" ;;
+            -*) kbl_unknown drivers "$1" ;;
             *)
                 names+=("$1")
                 shift

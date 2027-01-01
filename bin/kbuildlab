@@ -165,6 +165,20 @@ cmd_resume() { exec "${KBL_REPO}/lib/resume.sh" "$@"; }
 # read; run, attach, drgn and resume print their own.  -h or --help anywhere
 # before a `--` asks for it, so a half-typed command answers instead of running.
 _kbl_cli() { python3 "${KBL_REPO}/lib/cli.py" "$@"; }
+# Refuse what no reading of the command line allows, before the command waits for
+# another one to finish.
+_kbl_check_args() { # _kbl_check_args COMMAND WORD...
+    local said
+    local -a why=()
+    said="$(_kbl_cli args "$@")" && return 0
+    mapfile -t why <<<"$said"
+    case "${why[0]}" in
+        NEED) kbl_need "$1" "${why[1]}" "${why[2]:-}" ;;
+        UNKNOWN) kbl_unknown "$1" "${why[1]}" ;;
+        SAY) die "$1: ${why[1]}" ;;
+    esac
+    return 0
+}
 _kbl_wants_help() {
     local a
     for a in "$@"; do
@@ -260,10 +274,13 @@ _kbl_lock() {
     shift || true
     case "$cmd" in
         run | attach | drgn | resume | help | -h | --help | -V | --version | __complete) ;;
-        *) if _kbl_wants_help "$@"; then
-            _kbl_cli help "$cmd"
-            exit
-        fi ;;
+        *)
+            if _kbl_wants_help "$@"; then
+                _kbl_cli help "$cmd"
+                exit
+            fi
+            [[ -n ${_KBL_LOCKED-} ]] || _kbl_check_args "$cmd" "$@"
+            ;;
     esac
     _writes=0
     case "$cmd" in

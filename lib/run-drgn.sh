@@ -53,12 +53,14 @@ while [[ $# -gt 0 ]]; do
             exit 0
             ;;
         --port | -p)
-            PORT="${2:?--port needs a number}"
+            kbl_need drgn "$@"
+            PORT="$2"
             PORT_SET=1
             shift 2
             ;;
         --qmp-port)
-            QMPPORT="${2:?--qmp-port needs a number}"
+            kbl_need drgn "$@"
+            QMPPORT="$2"
             QMPPORT_SET=1
             shift 2
             ;;
@@ -91,7 +93,7 @@ while [[ $# -gt 0 ]]; do
             PASS=("$@")
             break
             ;;
-        -*) die "drgn: unknown option '$1' (pass drgn arguments after --)" ;;
+        -*) kbl_unknown drgn "$1" 'pass drgn arguments after --' ;;
         *)
             REST+=("$1")
             shift

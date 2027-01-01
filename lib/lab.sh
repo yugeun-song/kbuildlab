@@ -9,7 +9,8 @@ cmd_init() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --workspace)
-                ws="${2:?--workspace needs a directory}"
+                kbl_need init "$@"
+                ws="$2"
                 shift 2
                 ;;
             --llvm)
@@ -21,18 +22,21 @@ cmd_init() {
                 shift
                 ;;
             --arch)
-                arch="${2:?--arch needs a value}"
+                kbl_need init "$@"
+                arch="$2"
                 shift 2
                 ;;
             --version)
-                version="${2:?--version needs a value}"
+                kbl_need init "$@"
+                version="$2"
                 shift 2
                 ;;
             --upstream)
-                upstream="${2:?--upstream needs stable or mainline}"
+                kbl_need init "$@"
+                upstream="$2"
                 shift 2
                 ;;
-            -*) die "init: unknown option '$1'" ;;
+            -*) kbl_unknown init "$1" ;;
             *)
                 if [[ $restore -eq 1 ]]; then ids+=("$1"); else srcdir="$1"; fi
                 shift

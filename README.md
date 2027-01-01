@@ -123,7 +123,12 @@ serialize on a lock so concurrent runs wait in order.
 
 Run `kbuildlab help COMMAND` or `COMMAND --help` for full options. Tab
 completion covers commands, options, option values, registered trees,
-`tree.conf` keys, and live guest ports.
+`tree.conf` keys and their values, release presets, Kconfig symbols (`drivers
+why`), and live guests. It offers what fits at that point (boards of the tree's
+architecture, no option that contradicts one already typed) with a description,
+and says what is expected where nothing can be offered (fish shows no such line).
+A wrong call is refused at once, with the nearest valid option, before the
+command waits for the lock.
 
 ## Commands
 
@@ -192,8 +197,8 @@ completions/              bash, zsh, and fish completions (kbuildlab.bash, _kbui
 lab/                      recorded tree configs, fragments, and workspace scripts
 tests/                    standalone test scripts covering tree.conf, cli.py, tag view, clangd,
                           build outputs, stamps, drivers.py, fdt.py, dt/firmware refusals, rm/prune,
-                          live guest runs (guest.py, gdb-guest.py, dt-guest.py), and
-                          formatting/English (style.py)
+                          completions, live guest runs (guest.py, gdb-guest.py, dt-guest.py,
+                          subsystems-guest.py), and formatting/English (style.py)
 ```
 
 Shell scripts compose commands and manage their processes. Python code parses
