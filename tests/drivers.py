@@ -1109,6 +1109,20 @@ def boot_ports():
     )
 
 
+def console():
+    """A console is read in pieces, and a check must not see where they end."""
+    import guestpty
+
+    sent = "a\x1b[1;36mkbl\x1b[m\r\n\x1b(B\u2500 \x1b[?25h end".encode()
+    wrong = []
+    for cut in range(len(sent) + 1):
+        plain = guestpty.Plain()
+        said = plain.feed(sent[:cut]) + plain.feed(sent[cut:])
+        if said != "akbl\n\u2500  end":
+            wrong.append("%d: %r" % (cut, said))
+    check(not wrong, "a console without its escape sequences, cut at byte " + ", ".join(wrong))
+
+
 def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -1127,6 +1141,7 @@ def main(argv):
         kernel_messages(root)
         reference(root)
         clean_view(root)
+        console()
         conf = find_conf()
         if conf:
             work = trim(root, conf)

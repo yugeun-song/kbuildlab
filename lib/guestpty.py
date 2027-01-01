@@ -2,6 +2,7 @@
 """Drive a guest that `kbuildlab run --run` boots on a pseudo-terminal: log in on
 its console, run commands there and power it off."""
 
+import codecs
 import errno
 import fcntl
 import os
@@ -16,13 +17,30 @@ import time
 here = os.path.dirname(os.path.abspath(__file__))
 KBL = os.path.join(os.path.dirname(here), "bin", "kbuildlab")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][0-9A-Za-z]|\r")
+CUT = re.compile(r"\x1b(?:\[[0-9;?]*|[()])?\Z")
 PANIC = re.compile(r"Kernel panic|Unable to mount root|Attempted to kill init")
+
+
+class Plain:
+    """What a terminal is sent without its escape sequences, also where one read ends
+    within a sequence or a character and the next goes on with it."""
+
+    def __init__(self):
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.rest = ""
+
+    def feed(self, data):
+        text = self.rest + self.decoder.decode(data)
+        cut = CUT.search(text)
+        self.rest = cut.group() if cut else ""
+        return ANSI.sub("", text[: len(text) - len(self.rest)])
 
 
 class Guest:
     def __init__(self, tree, options, timeout):
         self.deadline = time.monotonic() + timeout
         self.text = ""
+        self.plain = Plain()
         self.seen = 0
         prefix = os.environ.get("KBL_GUEST_PREFIX", "").split()
         argv = prefix + [KBL, "run", tree, "--run"] + list(options)
@@ -48,7 +66,7 @@ class Guest:
             return False
         if not data:
             return False
-        self.text += ANSI.sub("", data.decode("utf-8", "replace"))
+        self.text += self.plain.feed(data)
         return True
 
     def until(self, pattern, what):

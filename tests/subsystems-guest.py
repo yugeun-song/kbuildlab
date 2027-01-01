@@ -31,7 +31,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(here)
 sys.path.insert(0, os.path.join(repo, "lib"))
 import treeinfo  # noqa: E402
-from guestpty import ANSI, Guest  # noqa: E402
+from guestpty import Guest  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("gdb_guest", os.path.join(here, "gdb-guest.py"))
 gdb_guest = importlib.util.module_from_spec(spec)
@@ -706,7 +706,7 @@ class Gdb(gdb_guest.Gdb):
 
     def read(self, wait):
         if select.select([self.fd], [], [], wait)[0]:
-            said = ANSI.sub("", os.read(self.fd, 65536).decode("utf-8", "replace"))
+            said = self.plain.feed(os.read(self.fd, 65536))
             self.text += said
             if self.log:
                 self.log.write(said)

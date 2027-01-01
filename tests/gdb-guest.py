@@ -23,7 +23,7 @@ import time
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(here), "lib"))
-from guestpty import ANSI, KBL, Guest  # noqa: E402
+from guestpty import KBL, Guest, Plain  # noqa: E402
 
 TIMEOUT = float(os.environ.get("KBL_GUEST_TIMEOUT", "900"))
 INTERRUPT = b"\x03"
@@ -55,6 +55,7 @@ class Gdb:
 
     def __init__(self, tree, port):
         self.text = ""
+        self.plain = Plain()
         self.asked = 0
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
@@ -74,7 +75,7 @@ class Gdb:
             if time.monotonic() > end:
                 raise RuntimeError("gdb gave no prompt:\n" + self.text[-2000:])
             if select.select([self.fd], [], [], 1)[0]:
-                self.text += ANSI.sub("", os.read(self.fd, 65536).decode("utf-8", "replace"))
+                self.text += self.plain.feed(os.read(self.fd, 65536))
         said, _, self.text = self.text.partition("KBLEND%d" % self.asked)
         return said
 
