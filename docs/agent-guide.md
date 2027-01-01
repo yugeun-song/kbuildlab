@@ -12,8 +12,8 @@ x86_64.
   `docs/presets-and-containers.md`.
 - Format with `shfmt -w .` and `ruff format .`; `.editorconfig`,
   `ruff.toml` and `ty.toml` hold the settings. `python3 -B tests/style.py`
-  fails while a formatter would change a file, an installed `ty` reports a
-  problem, or a tracked file holds a non-Latin letter.
+  fails while a formatter would change a file, an installed `shellcheck` or `ty`
+  reports a problem, or a tracked file holds a non-Latin letter.
 - Each file in `tests/` is a standalone script, and no runner exists. Run
   one as `python3 -B tests/NAME.py`. `guest.py`, `gdb-guest.py`, `drgn-guest.py`,
   `dt-guest.py` and `run-refusals.py` take a registered tree and start QEMU;

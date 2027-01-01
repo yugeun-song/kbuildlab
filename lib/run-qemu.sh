@@ -1666,7 +1666,7 @@ $((need / 1048576)) MiB for the boot-disk copy. Free some, or point \$KBL_STATE_
     # With ioeventfd, qemu registers each queue again whenever the guest stops and
     # goes on, for example at a breakpoint.  That takes ten times as long as all
     # the rest of such a stop does under KVM.
-    local -A _vioeventfd=()
+    declare -A _vioeventfd=()
     for ((_i = 0; _i < ${#CMD[@]} - 1; _i++)); do
         _d="${CMD[_i + 1]}"
         [[ "${CMD[_i]}" == -device && "${_d%%,*}" == virtio-* && "${_d%%,*}" != *-device ]] || continue

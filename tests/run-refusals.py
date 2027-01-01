@@ -25,7 +25,7 @@ import fdt  # noqa: E402
 KBL = os.path.join(repo, "bin", "kbuildlab")
 SHELL_ERROR = re.compile(
     r"unbound variable|syntax error|command not found|bad substitution|"
-    r"ambiguous redirect|integer expression|Traceback"
+    r"ambiguous redirect|integer expression|Traceback|\.sh: line \d+: "
 )
 ID = "e" * 16
 failed = 0

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Hold a checkout to its formatters, its type checker and to English: shfmt lays
 out the shell and ruff the Python, each by the settings the checkout carries
-(.editorconfig, ruff.toml); ty finds nothing to report with the paths and
-modules ty.toml states; and no tracked file or commit message holds a letter of
+(.editorconfig, ruff.toml); shellcheck finds no error in the shell; ty finds
+nothing to report with the paths and modules ty.toml states; and no tracked file or commit message holds a letter of
 another script than Latin.
 
     style.py [DIR]
 
 DIR is the checkout to hold, this one when omitted.  Nothing is written: run
 `shfmt -w .` and `ruff format .` in the checkout to put right what this reports.
-ty is taken from $KBL_TY, else from PATH; without one, types are not checked and
-the last line says so.
+ty is taken from $KBL_TY, else from PATH; without one, types are not checked, and
+without shellcheck the shell is not, and the last line says so.
 """
 
 import os
@@ -46,7 +46,15 @@ def formatted(root):
     check(rc == 0 and not out.strip() and not err.strip(), "shfmt would change no shell file", out + err)
     rc, out, err = run(root, "ruff", "format", "--no-cache", "--check", "--output-format", "concise", ".")
     check(rc == 0, "ruff would change no Python file", out + err)
-    return len(shells)
+    return shells
+
+
+def sound(root, shells):
+    if shutil.which("shellcheck") is None:
+        return False
+    rc, out, err = run(root, "shellcheck", "-s", "bash", "-S", "error", "-f", "gcc", *shells)
+    check(rc == 0, "shellcheck finds no error", out + err)
+    return True
 
 
 def typed(root):
@@ -111,14 +119,16 @@ def main(argv):
     for name in (".editorconfig", "ruff.toml"):
         check(os.path.isfile(os.path.join(root, name)), "%s carries %s" % (root, name))
     shells = formatted(root)
+    shell = sound(root, shells)
     types = typed(root)
     in_english(root)
     print(
-        "%d checks on %s (%d shell files%s), %s"
+        "%d checks on %s (%d shell files%s%s), %s"
         % (
             checked,
             root,
-            shells,
+            len(shells),
+            "" if shell else "; no shellcheck, so they were not checked",
             "" if types else "; no ty, so types were not checked",
             "all hold" if not failed else "%d failed" % failed,
         )

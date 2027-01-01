@@ -226,8 +226,9 @@ pick one explicitly.
 **Development:** `shfmt` formats shell scripts and `ruff` formats Python
 according to `.editorconfig` and `ruff.toml` (`shfmt -w .` and `ruff format
 .`). `ty.toml` configures the `ty` type checker for `lib/` and `lib/index/`.
-`python3 -B tests/style.py` fails if formatting differs, `ty` reports an issue,
-or a tracked file or commit message contains non-English letters.
+`python3 -B tests/style.py` fails if formatting differs, `shellcheck` finds an
+error, `ty` reports an issue, or a tracked file or commit message contains
+non-English letters.
 
 kbuildlab installs no packages and modifies no system settings.
 
