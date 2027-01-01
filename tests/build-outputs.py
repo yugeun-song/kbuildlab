@@ -133,6 +133,39 @@ make[1]: *** No rule to make target 'a/old.h', needed by 'a/forced.o'.  Stop.
     check("a warning names no failure", bo.failed_outputs(k, warned), [])
 
 with tempfile.TemporaryDirectory() as k:
+    subprocess.run(["git", "init", "-q", k], check=True)
+    put(k, ".gitignore", "*.o\n*.a\n*.ko\n.*.cmd\nmodules.order\nvmlinux\ninclude/config/\ninclude/generated/\n")
+    elf = bytearray(4096)
+    elf[:6] = b"\x7fELF\x02\x01"
+    elf[0x28:0x30] = (4096 - 128).to_bytes(8, "little")
+    elf[0x3A:0x3E] = (64).to_bytes(2, "little") + (2).to_bytes(2, "little")
+    for target, data in (
+        ("a/whole.o", bytes(elf)),
+        ("a/empty.o", b""),
+        ("a/zeros.o", bytes(8192)),
+        ("a/cut.o", bytes(elf[:4032])),
+        ("a/built-in.a", b"!<thin>\n"),
+        ("a/empty.a", b""),
+        ("a/modules.order", b""),
+        ("m/zeros.ko", bytes(4096)),
+        ("vmlinux", bytes(4096)),
+        ("a/tracked.o", b""),
+    ):
+        record(k, target, "gcc")
+        with open(os.path.join(k, target), "wb") as f:
+            f.write(data)
+    subprocess.run(["git", "-C", k, "add", "-f", "a/tracked.o"], check=True)
+    put(k, "a/unrecorded.o")
+    put(k, "include/config/auto.conf")
+    put(k, "include/generated/autoconf.h", "#define CONFIG_SMP 1\n")
+    torn = ["a/cut.o", "a/empty.a", "a/empty.o", "a/zeros.o", "include/config/auto.conf", "m/zeros.ko", "vmlinux"]
+    check("what a power loss tore", bo.torn_outputs(k), torn)
+    for t in torn:
+        bo.forget(k, t)
+    check("nothing torn is left", bo.torn_outputs(k), [])
+    check("a whole object stays", os.path.exists(os.path.join(k, "a/whole.o")), True)
+
+with tempfile.TemporaryDirectory() as k:
     put(k, "a/bad.o", "x\n")
     log = "make[3]: *** [scripts/Makefile.build:287: a/bad.o] Error 1\n"
     check("no git, nothing given up", bo.failed_outputs(k, log), [])
@@ -144,7 +177,7 @@ with tempfile.TemporaryDirectory() as k:
         + ["%s() { echo %s; }" % (name, k) for name in ("kbl_tree", "kbl_tree_src", "kbl_tree_ksrc", "kbl_tree_data")]
         + [
             "%s() { :; }" % name
-            for name in ("_unkeep", "_config_policy", "_llvm_tools", "_build_inputs", "_kmake_args")
+            for name in ("_unkeep", "_discard_torn", "_config_policy", "_llvm_tools", "_build_inputs", "_kmake_args")
         ]
         + ["kbl_tree_arch() { echo arm64; }", "kbl_tree_label() { echo t; }", "_build_identity() { :; }"]
         + ["_kbl_jobs() { echo 1; }", '_kmake() { echo "$FAILURE"; return 2; }', "_wipe_build() { echo wiped; }"]

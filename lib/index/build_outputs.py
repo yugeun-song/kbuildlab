@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""What a build no longer makes, and what a failed incremental build tripped on.
+"""What a build no longer makes, what a failed incremental build tripped on, and
+what a machine that lost power left half-written.
 
 kbuild never removes an output whose rule is gone, so an object from before a
 config change or a sync keeps its .cmd, and whatever reads those records takes
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import subprocess
 import sys
 
@@ -19,6 +21,7 @@ WORD = re.compile(r"[\s'\";:=,()@|<>]+")
 REMOVABLE = (".o", ".ko", ".mod")
 BUILT_PIECES = (".o", ".a", ".ko", ".mod")
 DRIVERS = ("drivers/", "sound/")
+CONFIG_OUTPUTS = ("include/config/auto.conf", "include/generated/autoconf.h")
 FAILED_TARGET = re.compile(r"\*\*\* \[[^\]]*?: ([^\]:]+)\] Error")
 NEEDED_BY = re.compile(r"needed by '([^']+)'")
 COMPILER_ERROR = re.compile(r"^([^\s:]+):\d+(?::\d+)?: (?:fatal )?error:")
@@ -147,6 +150,45 @@ def stale_outputs(ksrc: str) -> list[str]:
     return gone
 
 
+def is_torn(path: str) -> bool:
+    """Whether a file was made but never reached the disk whole: a piece of the
+    build that is empty, any output that begins with a block of zeros, or an ELF
+    file that ends before its section headers do."""
+    try:
+        size = os.stat(path).st_size
+        if size == 0:
+            return path.endswith(BUILT_PIECES)
+        with open(path, "rb") as f:
+            head = f.read(64)
+    except OSError:
+        return False
+    if not head.strip(b"\0"):
+        return True
+    if len(head) < 64 or head[:4] != b"\x7fELF" or head[4] not in (1, 2) or head[5] not in (1, 2):
+        return False
+    order = "<" if head[5] == 1 else ">"
+    table, entry, count = (0x20, 0x2E, 0x30) if head[4] == 1 else (0x28, 0x3A, 0x3C)
+    at = struct.unpack_from(order + ("I" if head[4] == 1 else "Q"), head, table)[0]
+    return at + struct.unpack_from(order + "H", head, entry)[0] * struct.unpack_from(order + "H", head, count)[0] > size
+
+
+def torn_outputs(ksrc: str) -> list[str]:
+    """The outputs a power loss tore.  Their times are new and their records say
+    what made them, so make takes them for finished.  An empty auto.conf is one
+    too: the build would read it as a configuration with everything off."""
+    found = {t for t in CONFIG_OUTPUTS if os.path.isfile(p := os.path.join(ksrc, t)) and blank(p)}
+    for d, dirs, files in os.walk(ksrc):
+        dirs[:] = [x for x in dirs if x != ".git"]
+        for name in files:
+            if name.startswith(".") and name.endswith(".cmd") and is_torn(os.path.join(d, name[1:-4])):
+                found.add(os.path.relpath(os.path.join(d, name[1:-4]), ksrc))
+    return sorted(generated(ksrc, found))
+
+
+def blank(path: str) -> bool:
+    return not read_text(path).strip("\0\n ")
+
+
 def generated(ksrc: str, paths: set[str]) -> set[str]:
     """Those of these files git ignores.  Nothing else may ever be removed, so
     a tree git cannot answer for gives up nothing."""
@@ -194,6 +236,8 @@ def main() -> int:
     action, ksrc = sys.argv[1], os.path.abspath(sys.argv[2])
     if action == "stale":
         gone = stale_outputs(ksrc)
+    elif action == "torn":
+        gone = torn_outputs(ksrc)
     elif action == "failed":
         gone = failed_outputs(ksrc, read_text(sys.argv[3]))
     elif action == "failed-directories":

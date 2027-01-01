@@ -713,6 +713,15 @@ _wipe_build() { # _wipe_build TREE
     }
 }
 
+# What a machine that lost power during a build left empty or half-written.  make
+# takes such a file for finished, and the link then fails or, worse, does not.
+_discard_torn() { # _discard_torn SRC
+    local -a torn=()
+    mapfile -t torn < <(python3 "${KBL_REPO}/lib/index/build_outputs.py" torn "$1")
+    [[ ${#torn[@]} -eq 0 ]] \
+        || say "discarded    ${#torn[@]} output(s) an interrupted build left half-written: ${torn[*]:0:5}${torn[5]:+ ...}"
+}
+
 cmd_build() {
     local tree extonly=0 fresh=0
     local -a mkargs=()
@@ -781,6 +790,7 @@ cmd_build() {
             _wipe_build "$tree" || die "the wipe of $name failed (above)"
             wiped=1
         fi
+        _discard_torn "$src"
         say "building     $name ($arch, -j$jobs${_KBL_MAKE[3]+, ${_KBL_MAKE[3]#CC=}})"
         local -a keep_going=()
         [[ $moved -eq 1 && $wiped -eq 0 && ${#mkargs[@]} -eq 0 ]] && keep_going=(-k)
@@ -828,6 +838,8 @@ cmd_build() {
     done
     _stage_modules "$tree" || return 1
     if [[ -n "$inputs" && "$(_build_inputs "$tree")" == "$inputs" ]]; then
+        # The stamp must not outlive, in a power loss, the outputs it vouches for.
+        sync -f "$src" 2>/dev/null || sync
         mkdir -p "$(kbl_tree_data "$tree")" && printf '%s\n' "$inputs" >"$(_stamp "$tree" build)"
     fi
     return 0
