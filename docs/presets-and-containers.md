@@ -40,10 +40,14 @@ definition and dependencies found in the target Kconfig. A failed
 configuration keeps the previous `.config` and saved choices.
 
 `build` checks that the active configuration matches the last verified
-configuration. `update` keeps that configuration and checks the same
-requests after `olddefconfig`. Use `config` to choose a new profile or change
-options. Trees created before this policy need an initial `config` run to
-record their verified settings.
+configuration. `update` keeps that configuration and checks the same requests
+after `olddefconfig`, as long as the presets still ask for what it was made of.
+When they do not (kbuildlab was updated, or `STORAGE` or `LLVM` of the tree
+changed), `update` names the settings that differ and makes the configuration
+again as `config` does, with the saved fragments and a release given by
+`--preset-version`; `build` warns and goes on. Use `config` to choose a new
+profile or change options. Trees created before this policy need an initial
+`config` run to record their verified settings.
 
 Profiles record unavailable settings once per tested release and
 architecture. For example, 4.6 still enables printk timestamps, ftrace,

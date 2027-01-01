@@ -194,6 +194,12 @@ On riscv64 any CPU can boot the kernel and is the kernel's CPU 0 then. `attach`
 gives the scripts the kernel's number, so `$lx_per_cpu(runqueues)` belongs to the
 selected CPU.
 
+`info macro CONFIG_X` tells how the current source file was compiled. After a
+change of the configuration, `make` compiles again only the files that use a changed
+symbol. The code of the others does not depend on it, but their debug information
+keeps the symbols of the day they were compiled. Ask `.config`, `/proc/config.gz` in
+the guest, or a file that uses the symbol; `kbuildlab build --fresh` renews them all.
+
 A typedef that you type at a stop in assembler code, such as the kernel's first
 instruction, starts the same search: `print (u64)1` took 86 seconds and 7.5 GB
 there. gdbtools defines the kernel's integer typedefs as macros at such a stop

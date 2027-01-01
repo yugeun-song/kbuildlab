@@ -449,8 +449,35 @@ _config_policy() { # _config_policy COMMAND TREE CONFIG [OPTION...]
         --state "$(_config_state "$tree")" --config "$config" "$@"
 }
 
+_config_plan() { # _config_plan plan|changed TREE [OPTION...]: what of a tree picks its settings
+    local action="$1" tree="$2" storage llvm
+    local -a options=()
+    shift 2
+    storage="$(kbl_tree_get "$tree" STORAGE)"
+    llvm="$(_tree_llvm "$tree")" || return 1
+    [[ -z "$llvm" ]] || options+=(--llvm)
+    python3 -B "$KBL_REPO/lib/preset.py" "$action" --source "$(kbl_tree_src "$tree")" \
+        --arch "$(kbl_tree_arch "$tree")" --storage "$storage" "${options[@]+"${options[@]}"}" "$@"
+}
+
+# A .config is made of what the presets asked for that day.  They change with
+# kbuildlab, and so does what a tree picks from them (STORAGE, LLVM, its release).
+_config_outdated() { # _config_outdated TREE: "new|gone|changed CONFIG_X" lines
+    _config_plan changed "$1" --state "$(_config_state "$1")"
+}
+
+_config_kinds() { # _config_kinds LINES: "3 new: CONFIG_A ...; 1 gone: CONFIG_B"
+    local kind out=""
+    local -a names=()
+    for kind in new gone changed; do
+        mapfile -t names < <(sed -n "s/^$kind //p" <<<"$1")
+        [[ ${#names[@]} -eq 0 ]] || out+="${out:+; }${#names[@]} $kind: ${names[*]:0:8}${names[8]:+ ...}"
+    done
+    printf '%s\n' "$out"
+}
+
 _config_apply() ( # _config_apply TREE profile|refresh [PLAN-OPTION...]
-    local tree="$1" mode="$2" src arch data scratch cfg state record drvfile file storage llvm
+    local tree="$1" mode="$2" src arch data scratch cfg state record drvfile file outdated
     shift 2
     src="$(kbl_tree_ksrc "$tree")" || exit 1
     arch="$(kbl_tree_arch "$tree")" || exit 1
@@ -468,6 +495,15 @@ _config_apply() ( # _config_apply TREE profile|refresh [PLAN-OPTION...]
 
     if [[ "$mode" == refresh && -f "$src/.config" ]]; then
         _config_policy guard "$tree" "$src/.config" --refresh || exit 1
+        outdated="$(_config_outdated "$tree")" || exit 1
+        if [[ -n "$outdated" ]]; then
+            say "config       made again: the presets ask for other settings than it was made of
+               $(_config_kinds "$outdated")"
+            mode=profile
+            set -- --keep-release
+        fi
+    fi
+    if [[ "$mode" == refresh && -f "$src/.config" ]]; then
         cp -- "$src/.config" "$cfg" && cp -- "$(_config_state "$tree")" "$state" || exit 1
         local olddrv="$(_drv_work "$tree")"
         if [[ -f "$olddrv/trim.json" ]]; then
@@ -476,11 +512,8 @@ _config_apply() ( # _config_apply TREE profile|refresh [PLAN-OPTION...]
             _drv_untrim "$tree" "$cfg" "$scratch/previous-drivers" || exit 1
         fi
     else
-        storage="$(kbl_tree_get "$tree" STORAGE)"
-        llvm="$(_tree_llvm "$tree")" || exit 1
-        [[ -z "$llvm" ]] || set -- --llvm "$@"
-        python3 -B "$KBL_REPO/lib/preset.py" plan --source "$src" --arch "$arch" --storage "$storage" \
-            --previous "$(_config_state "$tree")" --state "$state" --output "$scratch/fragment" "$@" || exit 1
+        _config_plan plan "$tree" --previous "$(_config_state "$tree")" --state "$state" \
+            --output "$scratch/fragment" "$@" || exit 1
         _kmake "$tree" "KCONFIG_CONFIG=$cfg" defconfig || die "config: $arch defconfig failed"
         local _KBL_ACTIVE_TREE="$tree" _KBL_ACTIVE_IMAGE
         _KBL_ACTIVE_IMAGE="$(_tree_image "$tree")"
@@ -763,6 +796,10 @@ cmd_build() {
         esac
     done
     _config_policy guard "$tree" "$src/.config" || exit 1
+    why="$(_config_outdated "$tree")" || why=""
+    [[ -z "$why" ]] || warn "the .config of $name is not what the presets ask for now ($(_config_kinds "$why"));
+       kbuildlab config $name and kbuildlab update $name make it again"
+    why=""
     _llvm_tools "$tree"
     jobs="$(_kbl_jobs)" || exit 1
     if _build_moved "$tree"; then

@@ -102,13 +102,26 @@ def write_json(path, value):
             tmp.unlink(missing_ok=True)
 
 
-def plan(args):
+def recorded_release(state, catalog):
+    """The release whose preset the user named for this configuration, or None."""
+    if "release" in state:
+        return state["release"]
+    nearest, _ = choose(catalog, state["kernel"], state["arch"], None)
+    return None if nearest == state["profile"] else state["profile"]
+
+
+def compose(args):
+    """What the presets and the saved choices ask of this kernel, and what to say of it."""
     srcarch = {"x86_64": "x86", "arm64": "arm64", "riscv64": "riscv"}[args.arch]
     kernel = kernel_version(args.source)
     if not (args.source / "arch" / srcarch / "Kconfig").is_file():
         raise ValueError(f"Linux {kernel} has no {args.arch} Kconfig under arch/{srcarch}")
     catalog = json.loads((PRESETS / "releases.json").read_text())
-    version, profile = choose(catalog, kernel, args.arch, args.release)
+    saved = json.loads(args.previous.read_text()) if args.previous.is_file() else {}
+    release = args.release
+    if saved and not release and getattr(args, "keep_release", False):
+        release = recorded_release(saved, catalog)
+    version, profile = choose(catalog, kernel, args.arch, release)
     heading = f"Linux {kernel} {args.arch}, preset {version}"
     requested = settings(PRESETS / "common.config")
     requested.update(settings(PRESETS / "arch" / profile["arch"]))
@@ -143,8 +156,7 @@ def plan(args):
         requested.update(settings(storage))
 
     custom = {}
-    if args.previous.is_file() and not args.reset:
-        saved = json.loads(args.previous.read_text())
+    if not args.reset:
         custom.update({name: Request(**value) for name, value in saved.get("custom", {}).items()})
     for path in args.fragment:
         options = settings(path, custom=True)
@@ -153,27 +165,43 @@ def plan(args):
         custom.update(options)
     requested.update(custom)
 
-    args.output.write_text("".join(req.line(name) + "\n" for name, req in requested.items()))
-    write_json(
-        args.state,
-        {
-            "heading": heading,
-            "kernel": kernel,
-            "arch": args.arch,
-            "profile": version,
-            "requested": {name: vars(req) for name, req in requested.items()},
-            "custom": {name: vars(req) for name, req in custom.items()},
-        },
-    )
-    print(f"preset       {heading}")
+    state = {
+        "heading": heading,
+        "kernel": kernel,
+        "arch": args.arch,
+        "profile": version,
+        "release": release,
+        "requested": {name: vars(req) for name, req in requested.items()},
+        "custom": {name: vars(req) for name, req in custom.items()},
+    }
+    notes = [f"preset       {heading}"]
     if omitted:
         core = [name for name in CORE if "CONFIG_" + name in omitted]
-        print(
+        notes.append(
             f"preset       {len(omitted)} unavailable reference settings omitted"
             + (f" (core: {', '.join(core)})" if core else "")
         )
     if gcc_only:
-        print(f"preset       GCC-only settings omitted for Clang: {', '.join(gcc_only)}")
+        notes.append(f"preset       GCC-only settings omitted for Clang: {', '.join(gcc_only)}")
+    return state, notes
+
+
+def plan(args):
+    state, notes = compose(args)
+    args.output.write_text("".join(Request(**raw).line(name) + "\n" for name, raw in state["requested"].items()))
+    write_json(args.state, state)
+    print("\n".join(notes))
+
+
+def changed(args):
+    """How what the presets ask for now differs from what the configuration was made of,
+    one "new|gone|changed CONFIG_NAME" per line."""
+    was = json.loads(args.state.read_text())["requested"]
+    now = compose(args)[0]["requested"]
+    for name in sorted(was.keys() | now.keys()):
+        before, after = (requests.get(name, {}).get("value") for requests in (was, now))
+        if before != after:
+            print("new" if before is None else "gone" if after is None else "changed", "CONFIG_" + name)
 
 
 def verification(state, source, config, stage):
@@ -264,14 +292,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
     select = sub.add_parser("plan")
-    select.add_argument("--arch", choices=("x86_64", "arm64", "riscv64"), required=True)
     select.add_argument("--release")
-    select.add_argument("--storage")
-    select.add_argument("--llvm", action="store_true")
+    select.add_argument("--keep-release", action="store_true")
     select.add_argument("--fragment", type=Path, action="append", default=[])
     select.add_argument("--reset", action="store_true")
     select.add_argument("--previous", type=Path, required=True)
     select.add_argument("--output", type=Path, required=True)
+    compare = sub.add_parser("changed")
+    compare.set_defaults(release=None, keep_release=True, fragment=[], reset=False)
+    for p in (select, compare):
+        p.add_argument("--arch", choices=("x86_64", "arm64", "riscv64"), required=True)
+        p.add_argument("--storage")
+        p.add_argument("--llvm", action="store_true")
     check = sub.add_parser("verify")
     check.add_argument("--stage", default="Kconfig read-back")
     check.add_argument("--seal", action="store_true")
@@ -281,12 +313,14 @@ def main():
     show.add_argument("--state", type=Path, required=True)
     for p in (check, gate):
         p.add_argument("--config", type=Path, required=True)
-    for p in (select, check, gate):
+    for p in (select, compare, check, gate):
         p.add_argument("--source", type=Path, required=True)
         p.add_argument("--state", type=Path, required=True)
     args = parser.parse_args()
+    if args.cmd == "changed":
+        args.previous = args.state
     try:
-        {"plan": plan, "verify": verify, "guard": guard, "fragment": fragment}[args.cmd](args)
+        {"plan": plan, "changed": changed, "verify": verify, "guard": guard, "fragment": fragment}[args.cmd](args)
     except (KeyError, OSError, ValueError) as e:
         print(f"config: {e}", file=sys.stderr)
         return 1

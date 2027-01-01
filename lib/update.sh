@@ -1,6 +1,7 @@
-# `update`: one pass over the trees -- check, sync, keep .config, incremental
-# build and modules one tree at a time, then a boot on each scanned machine and
-# the indexes for several trees at once -- then a summary.
+# `update`: one pass over the trees -- check, sync, keep .config (or make it again
+# when the presets it was made of changed), incremental build and modules one tree
+# at a time, then a boot on each scanned machine and the indexes for several trees
+# at once -- then a summary.
 # Sourced by bin/kbuildlab after lib/common.sh.
 
 # ---------------------------------------------------------------- update

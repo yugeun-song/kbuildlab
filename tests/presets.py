@@ -4,6 +4,7 @@
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,46 @@ class Presets(unittest.TestCase):
                 )
                 self.assertIn(report, r.stdout)
                 self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_update_applies_presets_that_changed(self):
+        # A .config is kept from one update to the next, but not past a change of the
+        # presets: what they ask for since would be missing, and nothing would say so.
+        repo = self.root / "repo"
+        for part in ("lib", "presets"):
+            shutil.copytree(REPO / part, repo / part, ignore=shutil.ignore_patterns("__pycache__"))
+        own = self.root / "own.config"
+        own.write_text("CONFIG_MY_OWN=y\n")
+        stubs = """
+            for f in common registry build drivers; do source "$KBL_REPO/lib/$f.sh"; done
+            kbl_tree_src() { echo "$root"; }; kbl_tree_ksrc() { echo "$root"; }; kbl_tree_arch() { echo x86_64; }
+            kbl_tree_data() { echo "$root/data"; }; kbl_tree_get() { :; }
+            _tree_llvm() { echo "$tree_llvm"; }; _llvm_tools() { :; }; _record() { :; }; _drv_trim() { :; }; _drv_work() { echo "$root/none"; }
+            _kmake() { [[ "$3" != defconfig ]] || echo CONFIG_BASE=y >"${2#*=}"; }
+            _in_container() { cat "${@: -1}" >>"${@: -2:1}"; }
+        """
+
+        def apply(*mode, llvm=""):
+            env = dict(os.environ, KBL_REPO=str(repo), root=str(self.root), tree_llvm=llvm)
+            words = ["bash", "-c", stubs + '_config_apply tree "$@"', "bash", *mode]
+            r = subprocess.run(words, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return r.stdout, self.config.read_text()
+
+        out, first = apply("profile", "--release", "6.1", "--fragment", str(own))
+        self.assertIn("preset 6.1", out)
+        out, again = apply("refresh")
+        self.assertNotIn("made again", out)
+        self.assertEqual(again, first)
+        with open(repo / "presets/soft/subsystems.config", "a") as f:
+            f.write("CONFIG_KBUILD_TEST_NEW=y\n")
+        out, now = apply("refresh")
+        self.assertRegex(out, r"made again: .*\s+1 new: CONFIG_KBUILD_TEST_NEW\n")
+        self.assertIn("preset 6.1", out)
+        self.assertIn("CONFIG_KBUILD_TEST_NEW=y\n", now)
+        self.assertIn("CONFIG_MY_OWN=y\n", now)
+        self.assertNotIn("made again", apply("refresh")[0])
+        self.assertRegex(apply("refresh", llvm="1")[0], r"made again: .*\s+2 gone: CONFIG_DEBUG_SECTION_MISMATCH ")
+        self.assertNotIn("made again", apply("refresh", llvm="1")[0])
 
     def test_riscv64_objects_drop_relaxation_only_where_the_link_does(self):
         makefile = self.root / "arch/riscv/Makefile"

@@ -58,8 +58,9 @@ no options, `update` performs each stage in order:
 
 1. Checks what each tree needs and syncs its source (fast-forwarding a tracked
    branch, never moving a pinned tag).
-2. Keeps your managed `.config` via `olddefconfig` and verifies its requested
-   options before building.
+2. Keeps your managed `.config` via `olddefconfig`, or makes it again, with your
+   fragments, when the presets ask for other settings than it was made of. Verifies
+   its requested options before building.
 3. Rebuilds the kernel and modules incrementally.
 4. Boots each unverified build (including builds made by `kbuildlab build`) on
    the machines its drivers were scanned on, several trees at once (`BOOT`; see
