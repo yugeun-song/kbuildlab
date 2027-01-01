@@ -467,8 +467,8 @@ kbuildlab drivers why SYMBOL [TREE]          why one driver is built or not
 driver's address identifies the object file that defines it, and the Makefiles
 map that object to its Kconfig symbol. `lab/trees/ID/drivers` records the bound
 drivers and sysfs bindings for each machine. `config` then disables every
-hardware driver that no machine bound and that no preset, configured fragment,
-or board names.
+hardware driver that no machine bound, that no preset, configured fragment, or
+board names, and that belongs to a vendor rather than to a subsystem.
 
 A hardware driver is defined as a Kconfig symbol under `drivers/` or `sound/`
 whose every object declares a device ID table (`MODULE_DEVICE_TABLE`, or an OF
@@ -478,8 +478,26 @@ from trimming. A library, bus, or driver core that can be built as a module is
 also turned off once everything that depends on, selects, or implies it is off;
 built-in options and standalone features (`loop`, `tun`, VFIO) stay enabled.
 
+What a kernel subsystem consists of stays, bound or not (`drivers show` lists it
+under `subsystem`, each with its reason):
+
+- a driver that binds by a standard's own IDs: a virtio, input, or serio table, an
+  `ACPIxxxx` or `PNPxxxx` ID (written out, or by its name in `include/acpi`), a PCI
+  or USB class, or device tree names without a vendor prefix;
+- a driver in `drivers/{acpi,cxl,dax,firmware/efi,nvdimm,nvme,pci,pnp}`, unless
+  its device tree names are a vendor's;
+- a library that Kconfig files in eight or more directories use, such as
+  `DMA_ENGINE`, `PHYLIB`, or `REGMAP`. One without a prompt of its own is on only
+  while a driver selects it, so the smallest such driver stays with it (`8139TOO`
+  for `MII`), if it has at most four objects.
+
+Directories that hold one vendor's parts by nature (`mfd`, `misc`, `platform`,
+`soc`, `staging`, PCI host controllers, media chips) are left out of these rules.
+
 After `olddefconfig`, no symbol outside `drivers/` and `sound/`, no bound or
-named symbol, and no previously disabled symbol may change. A named library
+named symbol, and no previously disabled symbol may change. The exception is a
+helper outside that only dropped drivers select: it has no prompt, and it builds
+nothing or a routine in `lib/`. A named library
 selected only by unused drivers keeps the smallest of those drivers (`drivers
 show` and `drivers why` report which one). Symbols that depend on a dropped
 driver are dropped with it. The full answers remain in `lab/trees/ID/defconfig`

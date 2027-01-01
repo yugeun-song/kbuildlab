@@ -45,21 +45,62 @@ def check(ok, what):
 FILES = {
     "Kconfig": """mainmenu "made up"
 source "lib/Kconfig"
+source "kernel/Kconfig"
 source "drivers/Kconfig"
 """,
     "lib/Kconfig": """config MODULES
 \tbool "loadable modules"
 \tdefault y
 \tmodules
-config OUTSIDE_FEAT
+config ROUTINE
 \tbool
-config OUTLIB
+config HELPER
 \tbool
 config KEEP_FEATURE
 \tbool "a feature outside drivers/"
 \tdefault y
 """,
+    "lib/Makefile": "obj-$(CONFIG_ROUTINE) += routine.o\n",
+    "lib/routine.c": "",
+    "kernel/Kconfig": """config OUTSIDE_FEAT
+\tbool
+config OUTLIB
+\tbool
+""",
+    "kernel/Makefile": "obj-$(CONFIG_OUTSIDE_FEAT) += feat.o\n",
+    "kernel/feat.c": "",
     "drivers/Kconfig": """menu "Drivers"
+source "drivers/acpi/Kconfig"
+source "drivers/nvme/Kconfig"
+source "drivers/soc/Kconfig"
+source "drivers/media/tuners/Kconfig"
+source "drivers/wide/Kconfig"
+source "drivers/wide/u0/Kconfig"
+source "drivers/wide/u1/Kconfig"
+source "drivers/wide/u2/Kconfig"
+source "drivers/wide/u3/Kconfig"
+source "drivers/wide/u4/Kconfig"
+source "drivers/wide/u5/Kconfig"
+source "drivers/wide/u6/Kconfig"
+source "drivers/wide/u7/Kconfig"
+config HWH
+\ttristate "hardware H, the only one to ask for HELPER"
+\tdepends on SOCLIB && TUNERLIB
+\tselect HELPER
+\tselect ROUTINE
+\tdefault m
+config STDVIRT
+\ttristate "a virtio driver no guest binds"
+\tdefault m
+config STDNAMED
+\ttristate "matched by an ACPI ID that a header names"
+\tdefault m
+config STDOF
+\ttristate "matched by device tree names without a vendor"
+\tdefault m
+config MIXEDOF
+\ttristate "matched by a vendor's device tree name too"
+\tdefault m
 config BUSCORE
 \ttristate "a bus core"
 \tdefault m
@@ -149,7 +190,81 @@ config KEEPME
 \tdefault y
 endmenu
 """,
+    "drivers/acpi/Kconfig": """config THERMAL_ZONE
+\ttristate "the platform's thermal zones, its ID behind a macro"
+\tdefault m
+""",
+    "drivers/acpi/Makefile": "obj-$(CONFIG_THERMAL_ZONE) += zone.o\n",
+    "drivers/acpi/zone.c": "MODULE_DEVICE_TABLE(acpi, ids);\nstatic struct acpi_device_id ids[] = {{ZONE_HID, 0}};\n",
+    "drivers/nvme/Kconfig": """config NVME_VENDOR
+\ttristate "a vendor's controller in a subsystem's directory"
+\tdefault m
+""",
+    "drivers/nvme/Makefile": "obj-$(CONFIG_NVME_VENDOR) += vendor.o\n",
+    "drivers/nvme/vendor.c": 'static struct of_device_id ids[] = {{ .compatible = "acme,nvme" }};\nMODULE_DEVICE_TABLE(of, ids);\n',
+    "drivers/soc/Kconfig": """config SOCLIB
+\ttristate "a vendor's library, however many use it"
+\tdefault m
+""",
+    "drivers/media/tuners/Kconfig": """config TUNERLIB
+\ttristate "a chip's driver, however many boards carry it"
+\tdefault m
+""",
+    "drivers/media/tuners/Makefile": "obj-$(CONFIG_TUNERLIB) += tunerlib.o\n",
+    "drivers/media/tuners/tunerlib.c": "",
+    "drivers/soc/Makefile": "obj-$(CONFIG_SOCLIB) += soclib.o\n",
+    "drivers/soc/soclib.c": "",
+    "drivers/wide/Kconfig": """config WIDELIB
+\ttristate "a library with a prompt"
+\tdefault m
+config HOSTED
+\ttristate
+config COSTLY
+\ttristate
+config BIGHW
+\ttristate "five objects, the only driver to select COSTLY"
+\tselect COSTLY
+\tselect HOSTED
+\tdefault m
+config MIDHW
+\ttristate "two objects, selects HOSTED"
+\tselect HOSTED
+\tdefault m
+config SMALLCORE
+\ttristate
+\tselect HOSTED
+config SMALLHW
+\ttristate "one object, selects HOSTED through SMALLCORE"
+\tselect SMALLCORE
+\tdefault m
+""",
+    "drivers/wide/Makefile": """obj-$(CONFIG_WIDELIB) += widelib.o
+obj-$(CONFIG_HOSTED) += hosted.o
+obj-$(CONFIG_COSTLY) += costly.o
+obj-$(CONFIG_SMALLCORE) += smallcore.o
+obj-$(CONFIG_SMALLHW) += smallhw.o
+obj-$(CONFIG_MIDHW) += midhw.o
+midhw-y := m1.o m2.o
+obj-$(CONFIG_BIGHW) += bighw.o
+bighw-y := g1.o g2.o g3.o g4.o g5.o
+""",
+    "drivers/wide/smallhw.c": "MODULE_DEVICE_TABLE(pci, ids);\n",
+    "drivers/wide/m1.c": "MODULE_DEVICE_TABLE(pci, ids);\n",
+    "drivers/wide/g1.c": "MODULE_DEVICE_TABLE(pci, ids);\n",
+    **{"drivers/wide/%s.c" % n: "" for n in ("widelib", "hosted", "costly", "smallcore", "m2", "g2", "g3", "g4", "g5")},
+    **{
+        "drivers/wide/u%d/Kconfig"
+        % n: 'config WIDEUSER%d\n\ttristate "off"\n\tdepends on WIDELIB && SOCLIB && TUNERLIB\n'
+        "\tselect HOSTED\n\tselect COSTLY\n" % n
+        for n in range(8)
+    },
     "drivers/Makefile": """obj-$(CONFIG_BUSCORE) += buscore.o
+obj-y += acpi/ nvme/ soc/ media/tuners/ wide/
+obj-$(CONFIG_HWH) += hwh.o
+obj-$(CONFIG_STDVIRT) += stdvirt.o
+obj-$(CONFIG_STDNAMED) += stdnamed.o
+obj-$(CONFIG_STDOF) += stdof.o
+obj-$(CONFIG_MIXEDOF) += mixedof.o
 obj-$(CONFIG_HWA) += hwa/
 obj-$(CONFIG_SAT) += sat.o
 obj-$(CONFIG_HWB) += hwb.o
@@ -183,6 +298,14 @@ obj-$(CONFIG_KEEPME) += keepme.o
     "drivers/hwa/extra.mk": """more := x.o y.o
 hwa-y += $(addprefix sub/,$(more))
 """,
+    "drivers/hwh.c": "MODULE_DEVICE_TABLE(pci, ids);\n",
+    "drivers/stdvirt.c": "MODULE_DEVICE_TABLE(virtio, ids);\n",
+    "include/acpi/processor.h": '#define ACPI_PROCESSOR_DEVICE_HID\t"ACPI0007"\n',
+    "drivers/stdnamed.c": "static struct acpi_device_id ids[] = {{ACPI_PROCESSOR_DEVICE_HID, }, {}};\n"
+    "MODULE_DEVICE_TABLE(acpi, ids);\n",
+    "drivers/stdof.c": 'static struct of_device_id ids[] = {{ .compatible = "gpio-keys" }};\nMODULE_DEVICE_TABLE(of, ids);\n',
+    "drivers/mixedof.c": 'static struct of_device_id ids[] = {{ .compatible = "gpio-keys" },\n'
+    '{ .compatible = "acme,keys" }};\nMODULE_DEVICE_TABLE(of, ids);\n',
     "drivers/buscore.c": "int f(void) { return bus_register(&b); }\n",
     "drivers/hwa/hwa_main.c": "MODULE_DEVICE_TABLE(pci, ids);\n",
     "drivers/hwa/hwa_lib.c": "",
@@ -271,7 +394,7 @@ def parsers(root):
     check("HWA" in kc.syms["INSIDE_IF"].deps, "an if block's condition is a dependency of what it holds")
     check(kc.syms["LIBY"].selected_by == {"HWB", "HWC"}, "select is recorded on its target")
     check(not kc.syms["LIBY"].prompted and kc.syms["HWB"].prompted, "a prompt is told from its absence")
-    check(kc.area("HWA") and not kc.area("OUTSIDE_FEAT"), "drivers/ is the driver area, lib/ is not")
+    check(kc.area("HWA") and not kc.area("OUTSIDE_FEAT"), "drivers/ is the driver area, kernel/ is not")
     check("HWG" in kc.syms["DEFON"].defaults, "a default's condition is recorded")
     kb = drivers.Kbuild(root, "x86")
     ms = sorted(m for _, m in kb.members["drivers/hwa"]["hwa"])
@@ -330,7 +453,8 @@ def trim(root, conf):
     with open(os.path.join(work, "trim.json")) as f:
         s = json.load(f)
     T = drivers.Config(os.path.join(work, "guest.config"))
-    hw = {"HWA", "HWB", "HWC", "HWD", "HWE", "HWF", "HWG", "OFONLY", "GLUE", "HWX", "HWY"}
+    hw = {"HWA", "HWB", "HWC", "HWD", "HWE", "HWF", "HWG", "HWH", "OFONLY", "GLUE", "HWX", "HWY"}
+    hw |= {"STDVIRT", "STDNAMED", "STDOF", "MIXEDOF", "THERMAL_ZONE", "NVME_VENDOR", "SMALLHW", "MIDHW", "BIGHW"}
     check(s["hardware"] == len(hw), "hardware drivers: %d, not %d" % (s["hardware"], len(hw)))
     check("BUSCORE" not in s["dropped"] and not T.on("BUSCORE"), "a bus core no kept driver uses goes, as a library")
     check(T.on("VFIOISH"), "a driver bound by driver_override alone stays")
@@ -344,17 +468,41 @@ def trim(root, conf):
     check(not T.on("HWX") and T.on("DLIB") and T.on("OUTLIB"), "a library whose loss moves a symbol outside stays")
     check(s["kept_libraries"] == {"DLIB": "outside OUTLIB"}, "and says why: %s" % s["kept_libraries"])
     check(not T.on("HWY") and T.on("BFEAT"), "a built-in feature stays when the drivers using it go")
-    check(s["libraries"] == ["BUSCORE", "DCORE", "LIBY"], "the libraries that went: %s" % s["libraries"])
     check(
-        set(s["restored"]) == {"HWD", "HWG"},
+        s["libraries"] == ["BUSCORE", "COSTLY", "DCORE", "LIBY", "SOCLIB", "TUNERLIB"],
+        "the libraries that went: %s" % s["libraries"],
+    )
+    check(
+        set(s["restored"]) == {"HWD", "HWG", "SMALLHW"},
         "only what moves outside or turns on is given back: %s" % sorted(s["restored"]),
     )
-    check(T.on("OUTSIDE_FEAT") and T.on("HWD"), "nothing outside drivers/ changes")
+    check(T.on("OUTSIDE_FEAT") and T.on("HWD"), "nothing with an object outside drivers/ changes")
+    check(not T.on("HWH") and not T.on("HELPER"), "a helper outside only unused drivers ask for goes with them")
+    check(not T.on("ROUTINE"), "so does a routine of lib/ that only they call")
+    check(T.on("STDVIRT") and T.on("STDOF"), "a driver of what a standard defines stays")
+    check(T.on("STDNAMED"), "so does one whose table names the standard's ID as a header does")
+    check(not T.on("MIXEDOF"), "a driver a vendor's device tree name matches goes")
+    check(T.on("THERMAL_ZONE"), "a core subsystem's own driver stays")
+    check(not T.on("NVME_VENDOR"), "a vendor's driver in a core subsystem's directory goes")
+    check(T.on("WIDELIB"), "a library many directories use stays without a user")
+    check(not T.on("SOCLIB") and not T.on("TUNERLIB"), "a library in a vendor's directory goes")
+    check(T.on("HOSTED") and T.on("SMALLHW") and not T.on("MIDHW"), "one without a prompt keeps its smallest selector")
+    check(s["restored"].get("SMALLHW") == "shared HOSTED", "and says which: %s" % s["restored"].get("SMALLHW"))
+    check(not T.on("COSTLY") and not T.on("BIGHW"), "but not a large driver")
+    check(
+        set(s["subsystem"]) == {"STDVIRT", "STDNAMED", "STDOF", "THERMAL_ZONE", "WIDELIB", "HOSTED"}
+        and s["standard"] == 4,
+        "what stayed as a subsystem's own is recorded: %s" % s["subsystem"],
+    )
     check(T.on("HWG") and not T.on("DEFON"), "nothing is turned on by a trim")
     check(T.on("KEEP_FEATURE") and T.on("KEEPME"), "features keep their answers")
     check(s["orphans"] == 1, "an object a dropped driver's directory holds is counted: %d" % s["orphans"])
     changed = {x for x in set(full.value) | set(T.value) if full.state(x) != T.state(x)}
-    check(all(drivers.Kconfig(root, "x86").area(x) for x in changed), "only driver-area symbols changed")
+    kc = drivers.Kconfig(root, "x86")
+    check(
+        {x for x in changed if not kc.area(x)} == {"HELPER", "ROUTINE"},
+        "only driver-area symbols and their helpers changed",
+    )
     return work
 
 

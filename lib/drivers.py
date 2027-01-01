@@ -18,6 +18,9 @@ driver_override.  trim turns off each one no guest bound and no preset or
 fragment names, then each library or driver core that can be a module and whose
 every user is off, lets olddefconfig settle the rest, and gives back any it must keep so that
 nothing outside drivers/ and sound/ and nothing bound or named changes.
+What belongs to a subsystem rather than to a vendor stays: a driver that binds
+by a standard's own IDs or lies in a core subsystem's directory, and a library
+that many directories use (Model.subsystem).
 """
 
 import argparse
@@ -49,6 +52,22 @@ TABLE = re.compile(
 )
 BUS = re.compile(rb"\bbus_register\s*\(")
 OVERRIDE = re.compile(rb"\boverride_only\b|\bPCI_DRIVER_OVERRIDE_DEVICE_\w+\s*\(")
+# What a standard defines and no vendor does: a virtio device, an input handler
+# or serio port, an ACPI or PNP ID of the specification's own, a PCI or USB class.
+STANDARD = re.compile(
+    rb"\bMODULE_DEVICE_TABLE\s*\(\s*(?:virtio|input|serio)\b|\"(?:ACPI|PNP)[0-9A-F]{4}\""
+    rb"|\bPCI_DEVICE_CLASS\s*\(\s*PCI_CLASS_|\bUSB_INTERFACE_INFO\s*\(\s*USB_CLASS_"
+)
+# The names that a header gives to such an ID, and the entry of a match table that uses one.
+ID_NAME = re.compile(rb"^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+\"(?:ACPI|PNP)[0-9A-F]{4}\"", re.M)
+ID_ENTRY = re.compile(rb"\{\s*(?:\.id\s*=\s*)?([A-Z]\w+)\s*[,}]")
+COMPATIBLE = re.compile(rb"\.compatible\s*=\s*\"([^\"]+)\"")
+CORE_DIRS = re.compile(r"drivers/(?:acpi|cxl|dax|firmware/efi|nvdimm|nvme|pci|pnp)/")
+VENDOR_DIRS = re.compile(
+    r"drivers/(?:mfd|misc|platform|soc|staging|pci/(?:controller|dwc|host|switch)|media/(?:dvb-frontends|i2c|tuners))/"
+)
+WIDE = 8  # directories whose Kconfig uses a library, from which it counts as a subsystem's
+HOST_UNITS = 4  # the most driver units worth building for a library that has no prompt of its own
 SKIP_TOP = {"Documentation", "LICENSES", "arch", "include", "scripts", "tools"}
 NOT_COMPOSITE = {"obj", "lib", "subdir", "always", "extra", "targets", "hostprogs", "userprogs", "clean", "dtb", "dtbo"}
 
@@ -524,6 +543,8 @@ class Model:
         self.cost_memo = {}
         self.req_memo = {}
         self.users_memo = None
+        self.reach_memo = None
+        self.ids_memo = None
 
     def gated(self, sym):
         return [c for c in self.kb.by_sym.get(sym, ()) if c in self.built_full]
@@ -612,6 +633,61 @@ class Model:
                         memo.setdefault(x.name, set()).add(y)
         return self.users_memo.get(sym, set())
 
+    def reach(self, sym):
+        """How many directories' Kconfig files depend on, select or imply sym."""
+        if self.reach_memo is None:
+            memo = self.reach_memo = {}
+            for y in self.kc.syms.values():
+                dirs = {os.path.dirname(f) for f in y.files}
+                for x in y.deps:
+                    memo.setdefault(x, set()).update(dirs)
+                for x in y.selected_by | y.implied_by:
+                    if x in self.kc.syms:
+                        memo.setdefault(y.name, set()).update(os.path.dirname(f) for f in self.kc.syms[x].files)
+        return len(self.reach_memo.get(sym, ()))
+
+    def standard_ids(self):
+        if self.ids_memo is None:
+            self.ids_memo = set()
+            for path in glob.glob(os.path.join(glob.escape(self.src), "include/acpi/**/*.h"), recursive=True):
+                with open(path, "rb") as f:
+                    self.ids_memo.update(ID_NAME.findall(f.read()))
+        return self.ids_memo
+
+    def binds(self, sym):
+        """What a driver's match tables name: "standard", "vendor" (device tree
+        names with a vendor's prefix and nothing standard), or None."""
+        names = set()
+        for comp in self.gated(sym):
+            for u in self.built_full[comp]:
+                path = self.kb.source(u)
+                if not path:
+                    continue
+                with open(os.path.join(self.src, path), "rb") as f:
+                    data = f.read()
+                if STANDARD.search(data) or self.standard_ids().intersection(ID_ENTRY.findall(data)):
+                    return "standard"
+                names.update(COMPATIBLE.findall(data))
+        if not names:
+            return None
+        return "vendor" if any(b"," in n and not n.startswith(b"pciclass,") for n in names) else "standard"
+
+    def subsystem(self, sym):
+        """Why sym is a subsystem's own code rather than a vendor's, or None."""
+        s = self.kc.syms.get(sym)
+        if s is None or not self.kc.area(sym) or "_VENDOR_" in sym or any(VENDOR_DIRS.match(f) for f in s.files):
+            return None
+        if self.hardware(sym):
+            binds = self.binds(sym)
+            if binds == "standard":
+                return "it binds by a standard's IDs, not a vendor's"
+            if binds is None and all(CORE_DIRS.match(f) for f in s.files):
+                return "it belongs to %s" % os.path.dirname(sorted(s.files)[0])
+            return None
+        if self.gates_anything(sym) and self.reach(sym) >= WIDE:
+            return "%d directories use it" % self.reach(sym)
+        return None
+
     def libraries(self, keep):
         return {
             s
@@ -693,6 +769,62 @@ class Trim:
         self.rounds = 0
         self.orphans = 0
         self.libraries = set()
+        self.core = {}
+
+    def price(self, sym, T, drop, memo):
+        """The drivers of drop whose return turns sym on, those of the fewest
+        units where Kconfig offers a choice, or None when no return does."""
+        if T.on(sym):
+            return frozenset()
+        if sym in memo:
+            return memo[sym]
+        memo[sym] = None
+        s = self.m.kc.syms[sym]
+        back = frozenset({sym} & drop)
+        if not back and not s.prompted:
+            offers = [self.price(x, T, drop, memo) for x in sorted(s.selected_by | s.implied_by) if self.m.full.on(x)]
+            offers = [o for o in offers if o is not None]
+            if not offers:
+                return None
+            back = min(offers, key=lambda o: (self.units(o), sorted(o)))
+        for d in sorted(s.deps):
+            if self.m.full.on(d):
+                more = self.price(d, T, drop, memo)
+                if more is None:
+                    return None
+                back |= more
+        memo[sym] = back
+        return back
+
+    def units(self, syms):
+        return sum(self.m.cost(x) for x in syms)
+
+    def hosts(self, T, drop):
+        """The drivers to give back for the subsystem libraries T has off: one
+        without a prompt is on only while some driver selects it, so it stays
+        when a driver of at most HOST_UNITS units does."""
+        out = {}
+        memo = {}
+        for s in sorted(self.core):
+            if T.on(s) or self.m.hardware(s) or self.m.kc.syms[s].prompted:
+                continue
+            back = self.price(s, T, drop, memo)
+            if back and self.units(back) <= HOST_UNITS:
+                for x in back:
+                    out.setdefault(x, "shared %s" % s)
+        return out
+
+    def helper(self, s, accepted, pending):
+        """Whether s, outside drivers/ and sound/, is a helper only drivers that
+        went asked for: no prompt, no object but a library routine's of lib/,
+        and no other selector."""
+        sym = self.m.kc.syms[s]
+        if sym.prompted or (self.m.gates_anything(s) and not all(f.startswith("lib/") for f in sym.files)):
+            return False
+        by = {x for x in sym.selected_by | sym.implied_by if self.m.full.on(x)}
+        if not by or not by <= accepted | pending:
+            return False
+        return "wait" if by & pending else "ok"
 
     def blame(self, sym, T, drop, changed, seen):
         if sym in seen:
@@ -776,7 +908,11 @@ class Trim:
         if sym is None:
             return "ok"
         if not self.m.kc.area(s):
-            return "ok" if F.state(s) == "y" and T.state(s) == "m" else "outside"
+            if F.state(s) == "y" and T.state(s) == "m":
+                return "ok"
+            return (not T.on(s) and self.helper(s, accepted, pending)) or "outside"
+        if s in self.core and sym.prompted and not T.on(s):
+            return "shared"
         if self.m.hardware(s):
             return "ok"
         if sym.deps & accepted:
@@ -842,15 +978,22 @@ def cmd_trim(a):
     hw = sorted(s for s in model.kc.syms if full.on(s) and model.hardware(s))
     keep = {s for s in needs | named if full.on(s)}
     trim = Trim(model, keep, needs, named, olddefconfig_runner(a.olddefconfig, a.work, full))
-    libs = model.libraries(keep)
-    drop = set(hw) - keep
+    trim.core = {s: why for s in model.kc.syms if full.on(s) and s not in keep for why in [model.subsystem(s)] if why}
+    libs = model.libraries(keep | set(trim.core))
+    drop = set(hw) - keep - set(trim.core)
     while True:
         T, drop, changed, accepted, built = trim.settle(drop)
         unused = {s for s in libs - drop - set(trim.restored) if T.on(s) and not any(T.on(u) for u in model.users(s))}
-        if not unused:
+        if unused:
+            trim.libraries |= unused
+            drop |= unused
+            continue
+        back = trim.hosts(T, drop)
+        if not back:
             break
-        trim.libraries |= unused
-        drop |= unused
+        trim.restored.update(back)
+        trim.libraries -= set(back)
+        drop -= set(back)
     hwset = set(hw)
     held = sorted(s for s in drop & hwset if T.on(s))
     dropped = sorted(s for s in drop & hwset if not T.on(s))
@@ -863,8 +1006,10 @@ def cmd_trim(a):
         "full": full.digest(),
         "guest": T.digest(),
         "hardware": len(hw),
+        "standard": sum(1 for s in trim.core if s in hwset and T.on(s)),
         "needed": sorted(needs & set(hw)),
         "named": sorted(named & set(hw)),
+        "subsystem": {s: why for s, why in sorted(trim.core.items()) if T.on(s)},
         "held": {s: sorted(x for x in model.kc.syms[s].selected_by if T.on(x)) for s in held},
         "restored": {k: v for k, v in sorted(trim.restored.items()) if k in hwset},
         "dropped": dropped,
@@ -902,12 +1047,13 @@ def cmd_trim(a):
 def report_line(s):
     libs = s.get("libraries", [])
     return (
-        "drivers      %d hardware driver(s): %d kept (%d bound, %d named, %d held on by Kconfig, %d given back), %d off%s; %d -> %d units in drivers/ and sound/"
+        "drivers      %d hardware driver(s): %d kept (%d bound, %d named, %d of subsystems, %d held on by Kconfig, %d given back), %d off%s; %d -> %d units in drivers/ and sound/"
         % (
             s["hardware"],
             s["hardware"] - len(s["dropped"]),
             len(s["needed"]),
             len(set(s["named"]) - set(s["needed"])),
+            s.get("standard", 0),
             len(s["held"]),
             len(s["restored"]),
             len(s["dropped"]),
@@ -1332,6 +1478,7 @@ def cmd_dmesg(a):
 REASONS = {
     "outside": "keeps %s, which lies outside drivers/ and sound/",
     "keeps": "%s, which a guest binds or a preset names, needs it",
+    "shared": "keeps %s, a library that drivers in many directories use",
     "invariant": "keeps %s, which a built subsystem requires",
     "enables": "turning it off would turn %s on",
     "unresolved": "%s moves with it and could not be judged",
@@ -1359,6 +1506,8 @@ def cmd_show(a):
     for k, label in (("needed", "bound"), ("named", "named")):
         if s[k]:
             print("%-12s %s" % (label, " ".join(s[k])))
+    for k, v in s.get("subsystem", {}).items():
+        print("subsystem    %s: %s" % (k, v))
     for k, v in s["held"].items():
         print("held         %s: %s" % (k, held(v)))
     for k, v in sorted(s["restored"].items(), key=lambda kv: (-s["costs"].get(kv[0], 0), kv[0])):
@@ -1409,6 +1558,9 @@ def cmd_why(a):
             print("named        by %s" % p)
             said = True
     if trim:
+        if sym in trim.get("subsystem", {}):
+            print("subsystem    kept: %s" % trim["subsystem"][sym])
+            said = True
         if sym in trim["held"]:
             print("held         turned off, but %s" % held(trim["held"][sym]))
             said = True
