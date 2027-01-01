@@ -503,7 +503,16 @@ beside others is booted again alone:
   panics, refused virtio features, IOMMU faults, deprecations, and guest taint
   flags (named from the kernel's own table). New warnings fail no stage but
   mark `BOOT` with `!`; warnings present in both boots are summarized in one
-  line.
+  line. A `WARN` is quoted with the text the kernel printed for it. Whether it
+  comes from the trim or from the kernel itself shows in that text and in a
+  second boot (`drivers check TREE`): a race in the kernel comes and goes.
+
+These boots listen for gdb and QMP on free ports, not on the tree's: whatever
+connects to a gdbstub stops the guest, be it gdb or a program that looks for its
+own service there. LM Studio's port, which some editors and agents poll, is 1234,
+the x86_64 template's `GDB_PORT`. If a guest started with `run` stands still while
+such a program is open, `kbuildlab resume --force` lets it go on, and `kbuildlab
+set TREE GDB_PORT=N` keeps it out of the way.
 
 Because each machine boots the same way `run` boots it, devices attached via
 `PCIE_DEVICES`, `LAN_NICS`, `QEMU_ARGS`, and the tree's custom device tree are

@@ -30,6 +30,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(here)
 sys.path.insert(0, os.path.join(repo, "lib"))
 import fdt  # noqa: E402
+from drvlive import free_port  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("guest", os.path.join(here, "guest.py"))
 if spec is None or spec.loader is None:
@@ -267,7 +268,9 @@ def main(argv):
             out,
         )
 
-        g = guest.Guest(tree, options, float(os.environ.get("KBL_GUEST_TIMEOUT", "900")))
+        # Not the tree's gdb port: a program that polls it, as some look for LM Studio at 1234, stops the guest.
+        own = ["--port", str(free_port()), *options]
+        g = guest.Guest(tree, own, float(os.environ.get("KBL_GUEST_TIMEOUT", "900")))
         try:
             g.login()
             _, text = g.run(0, "base64 /sys/firmware/fdt | tr -d '\\n'; echo")

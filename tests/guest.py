@@ -18,6 +18,7 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(here), "lib"))
+from drvlive import free_port  # noqa: E402
 from guestpty import ANSI, KBL, PANIC, Guest  # noqa: E402,F401
 
 
@@ -29,7 +30,9 @@ def main(argv):
     if "--" in argv:
         at = argv.index("--")
         argv, commands = argv[:at], argv[at + 1 :]
-    guest = Guest(argv[0], argv[1:], float(os.environ.get("KBL_GUEST_TIMEOUT", "900")))
+    # A program that polls the tree's gdb port, as some look for LM Studio at 1234, stops the guest.
+    options = ["--port", str(free_port()), *argv[1:]]
+    guest = Guest(argv[0], options, float(os.environ.get("KBL_GUEST_TIMEOUT", "900")))
     rc, error = 0, None
     try:
         guest.login()

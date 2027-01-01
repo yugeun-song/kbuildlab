@@ -1177,12 +1177,15 @@ def cmd_gone(a):
 
 
 STAMP = re.compile(r"\[\s*\d+\.\d+\]")
+PRINTING = 0.02  # seconds
+CUT_HERE = re.compile(r"-+\[ cut here \]-+")
 DUMP = re.compile(r"\bCPU: \d+ (?:UID: \d+ )?PID: \d+ Comm: ")
 DUMP_BODY = re.compile(
-    r"(?:Modules linked in|Code|Hardware name|Tainted|task|Workqueue|Call [Tt]race):|-+\[ cut here \]-+"
-    r"|(?:PC|LR) is at |^(?:\[<[0-9a-f]+>\] )?[\w.$]+\+0x[0-9a-f]+/0x[0-9a-f]+"
-    r"|^(?:[A-Za-z][\w.]{0,9}\s*:\s*(?:\[<)?[0-9a-fA-F]{4,}(?:>\])?\s*)+$"
+    r"(?:Modules linked in|Code|Hardware name|Tainted|task|Workqueue|Call [Tt]race):|-+\[ (?:cut here|end trace)\b"
+    r"|(?:PC|LR) is at |(?:\[<[0-9a-f]+>\] )?(?:\? )?[\w.$]+\+0x[0-9a-f]+/0x[0-9a-f]+"
+    r"|R[IS]P: [0-9a-f]{4}:|FS: +[0-9a-f]+\(|</?(?:TASK|IRQ|NMI|SOFTIRQ|EOI|#\w+)>"
 )
+REGISTER = re.compile(r"[A-Za-z][\w.]{0,9}\s*:\s*(?:\[<)?[0-9a-fA-F]{4,}(?:>\])?(?:\s+|$)")
 TAINTED = re.compile(r"\bKBLT\|(\d+)\s*$")
 TROUBLE = (
     ("panic", re.compile(r"Kernel panic")),
@@ -1209,13 +1212,53 @@ def taint_names(src):
     return {bits[n]: "%s (%s)" % (c, n) for n, c in letters.items() if n in bits}
 
 
-def console_trouble(path, names):
+def stamped(path):
+    """A console's lines and the time of each (None where the kernel gave none)."""
+    lines, times = [], []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            parts = STAMP.split(line)
+            for part, at in zip(parts, [None] + [float(t.strip("[] ")) for t in STAMP.findall(line)]):
+                if part.strip():
+                    lines.append(part.strip())
+                    times.append(at)
+    return lines, times
+
+
+def dump_line(line):
+    """Whether a line is a dump's own.  Two CPUs print at once, so what the other
+    one says can follow a register on the same line."""
+    while line:
+        if DUMP_BODY.match(line) or DUMP.search(line):
+            return True
+        register = REGISTER.match(line)
+        if not register:
+            return False
+        line = line[register.end() :]
+    return True
+
+
+def warning_text(lines, times, at):
+    """What the WARN() at line `at` was given to say.  A newer kernel prints it
+    after its cut-here line, an older one right before it, so there a line that
+    came earlier than an emulated console takes to print one is another's."""
+    if not lines[at].startswith("WARNING: ") or at < 2:
+        return None
+    above = lines[at - 1]
+    if CUT_HERE.match(lines[at - 2]):
+        return above
+    if CUT_HERE.match(above) and None not in (times[at], times[at - 2]) and times[at] - times[at - 2] <= PRINTING:
+        return None if dump_line(lines[at - 2]) else lines[at - 2]
+    return None
+
+
+def console_trouble(path, names, said=None):
     """What a boot's console shows of trouble, as (kind, text): each stack dump
     by the line that caused it (the nearest above its header that is no dump's
     own, as two CPUs' dumps interleave), a panic, a virtio feature refused, an
-    IOMMU fault, a deprecation, and the taint the guest reported."""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        lines = [part.strip() for line in f for part in STAMP.split(line) if part.strip()]
+    IOMMU fault, a deprecation, and the taint the guest reported.  said takes
+    the text that comes with a warning."""
+    lines, times = stamped(path)
     out = []
     for i, line in enumerate(lines):
         m = TAINTED.search(line)
@@ -1226,9 +1269,12 @@ def console_trouble(path, names):
             continue
         if DUMP.search(line):
             j = i - 1
-            while j >= 0 and (DUMP_BODY.match(lines[j]) or DUMP.search(lines[j])):
+            while j >= 0 and dump_line(lines[j]):
                 j -= 1
             out.append(("stack dump", lines[j] if j >= 0 else line))
+            text = warning_text(lines, times, j)
+            if text and said is not None:
+                said[out[-1]] = text
             continue
         out += [(kind, line) for kind, rx in TROUBLE if rx.search(line)][:1]
     return out
@@ -1250,7 +1296,8 @@ def trouble_key(kind, text):
 
 def cmd_dmesg(a):
     names = taint_names(a.source)
-    now = console_trouble(a.console, names)
+    said = {}
+    now = console_trouble(a.console, names, said)
     try:
         before = {trouble_key(k, t) for k, t in console_trouble(a.scan, names)}
     except OSError:
@@ -1260,7 +1307,11 @@ def cmd_dmesg(a):
         to = old if trouble_key(kind, text) in before else new
         to[(kind, text)] = to.get((kind, text), 0) + 1
     with open(a.new + ".tmp", "w", encoding="utf-8") as f:
-        f.writelines("%s: %s%s\n" % (k, t, " (%d times)" % n if n > 1 else "") for (k, t), n in new.items())
+        f.writelines(
+            "%s: %s%s%s\n"
+            % (k, t, ", just after: " + said[k, t] if (k, t) in said else "", " (%d times)" % n if n > 1 else "")
+            for (k, t), n in new.items()
+        )
     os.replace(a.new + ".tmp", a.new)
     kinds = {}
     for (k, _), n in old.items():

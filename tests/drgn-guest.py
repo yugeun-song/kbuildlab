@@ -102,7 +102,8 @@ def main(argv):
         return 2
     tree, *options = argv
     port = free_port()
-    guest = Guest(tree, ["--qmp-port", str(port), *options], TIMEOUT)
+    # Not the tree's gdb port: a program that polls it, as some look for LM Studio at 1234, stops the guest.
+    guest = Guest(tree, ["--qmp-port", str(port), "--port", str(free_port()), *options], TIMEOUT)
     try:
         with tempfile.TemporaryDirectory() as directory:
             attach_at_each_stage(tree, guest, port, directory)

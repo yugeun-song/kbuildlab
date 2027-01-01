@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(here), "lib"))
@@ -506,6 +507,20 @@ def kernel_messages(root):
             "[    1.3] x11: 0000007ff218b7d0 [    1.4] udevd[1735]: syscall 439",
             "[    1.4] Code: 93407c42",
             "[    1.4] CPU: 1 PID: 1735 Comm: udevd Not tainted 4.6.7+ #32",
+            "[    1.500] unrelated: printed half a second earlier",
+            "[    2.000100] workqueue: WQ_MEM_RECLAIM a:b is flushing !WQ_MEM_RECLAIM c:d",
+            "[    2.000120] ------------[ cut here ]------------",
+            "[    2.000140] WARNING: CPU: 1 PID: 61 at kernel/workqueue.c:2444 check_flush_dependency+0x130/0x140",
+            "[    2.000160] Modules linked in:",
+            "[    2.000180] CPU: 1 PID: 61 Comm: kworker/u5:1 Not tainted 4.6.7+ #32",
+            "[    3.000000] unrelated: printed half a second earlier",
+            "[    3.500000] ------------[ cut here ]------------",
+            "[    3.500010] WARNING: CPU: 0 PID: 9 at kernel/bar.c:7 bar+0x1/0x2",
+            "[    3.500020] CPU: 0 PID: 9 Comm: baz Not tainted 4.6.7+ #32",
+            "[    4.000000] ------------[ cut here ]------------",
+            "[    4.000010] refcount_t: underflow; use-after-free.",
+            "[    4.000020] WARNING: CPU: 0 PID: 9 at lib/refcount.c:28 refcount_warn+0x1/0x2",
+            "[    4.000030] CPU: 0 UID: 0 PID: 9 Comm: baz Not tainted 7.4.0 #1",
             "printf 'KBLT|%s\\n' \"$(cat /proc/sys/kernel/tainted)\"",
             "KBLT|4608\r",
         ]
@@ -523,6 +538,11 @@ def kernel_messages(root):
         "stack dump: WARNING: CPU: 0 PID: 1 at drivers/foo.c:12 foo_probe+0x10/0x20",
         "virtio: virtio_net virtio0: virtio: device refuses features: 3",
         "iommu fault: DMAR: [DMA Read NO_PASID] Request device [00:03.0] fault addr 0x1000",
+        "stack dump: WARNING: CPU: 1 PID: 61 at kernel/workqueue.c:2444 check_flush_dependency+0x130/0x140, just after: "
+        "workqueue: WQ_MEM_RECLAIM a:b is flushing !WQ_MEM_RECLAIM c:d",
+        "stack dump: WARNING: CPU: 0 PID: 9 at kernel/bar.c:7 bar+0x1/0x2",
+        "stack dump: WARNING: CPU: 0 PID: 9 at lib/refcount.c:28 refcount_warn+0x1/0x2, just after: "
+        "refcount_t: underflow; use-after-free.",
         "taint: W (WARN) O (OOT_MODULE)",
     ]
     check(rc == 0 and got == want, "dmesg: what the scan's boot did not print is new: %r" % got)
@@ -562,6 +582,33 @@ def kernel_messages(root):
             ["dmesg", "--source", src, "--profile", "m", "--console", mixed, "--scan", plain, "--new", fresh]
         )
     check(rc == 0 and os.path.getsize(fresh) == 0, "dmesg: two CPUs' dumps interleaved keep their causes")
+    # What v4.6-arm64 printed on two CPUs at once, a register's line and the other
+    # CPU's text on one line, and x86 lines that no cause may be read from either.
+    joined = os.path.join(root, "kmsg.joined")
+    for body in (
+        "[    9.37] x21: 0000007f7aad8000 [    9.37] scsi_id[1686]: syscall 293\n[    9.37] x20: 0000007f7a903020 \n"
+        "[    9.37] x19: 0000007f7a903740 Code: d2800002 d28024a8 b9000405 d4000001 (3140041f) \n",
+        "[    9.37] scsi_id[1686]: syscall 293\n[    9.37] RIP: 0010:native_halt+0xf/0x20\n[    9.37]  <TASK>\n"
+        "[    9.37] RSP: 0018:ffffc90000003e70 EFLAGS: 00000246\n[    9.37]  ? do_idle+0x1/0x2\n[    9.37]  </TASK>\n"
+        "[    9.37] FS:  0000000000000000(0000) GS:ffff88807c600000(0000) knlGS:0000000000000000\n"
+        "[    9.37] ---[ end trace 0000000000000000 ]---\n",
+    ):
+        with open(joined, "w") as f:
+            f.write(body + "[    9.38] CPU: 0 PID: 1686 Comm: scsi_id Not tainted 4.6.7+ #5\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            drivers.main(
+                ["dmesg", "--source", src, "--profile", "m", "--console", joined, "--scan", plain, "--new", fresh]
+            )
+        with open(fresh) as f:
+            got = f.read()
+        check(got == "", "dmesg: a register's line with another CPU's text is no cause: %r" % got)
+    with open(joined, "w") as f:
+        f.write("[    9.37] x20: 0000007f7a903020 Bad things in foo\n[    9.38] CPU: 0 PID: 1 Comm: a Not tainted\n")
+    with contextlib.redirect_stdout(io.StringIO()):
+        drivers.main(["dmesg", "--source", src, "--profile", "m", "--console", joined, "--scan", plain, "--new", fresh])
+    with open(fresh) as f:
+        got = f.read()
+    check(got.endswith("Bad things in foo\n"), "dmesg: a cause joined to a register's line is still told: %r" % got)
     clean = os.path.join(root, "kmsg.clean")
     with open(clean, "w") as f:
         f.write("[    1.0] virtio_blk virtio1: [vda] 2097152 512-byte logical blocks\nKBLT|0\n")
@@ -579,7 +626,7 @@ def kernel_messages(root):
             ["dmesg", "--source", src, "--profile", "m", "--console", console, "--scan", scan + ".none", "--new", fresh]
         )
     with open(fresh) as f:
-        check(rc == 0 and len(f.read().splitlines()) == 8, "dmesg: with no scan's console, everything is new")
+        check(rc == 0 and len(f.read().splitlines()) == 11, "dmesg: with no scan's console, everything is new")
 
 
 def reference(root):
@@ -881,6 +928,39 @@ _update_boots "$T/record" 0; echo "rc $?"
     )
 
 
+def boot_ports():
+    """Two boots at once, or a program that polls a well-known port, must not meet
+    at the tree's gdb port: a connection there stops the guest."""
+    import drvlive
+
+    asked = []
+
+    class Guest:
+        def __init__(self, tree, options, timeout):
+            asked.append(dict(zip(options[::2], options[1::2])))
+            raise RuntimeError("no boot")
+
+    saved = sys.modules.get("guestpty")
+    sys.modules["guestpty"] = types.SimpleNamespace(Guest=Guest)
+    try:
+        for _ in range(2):
+            try:
+                drvlive.main(
+                    ["boot", "--tree", "t", "--qmp-port", "0", "--vmlinux", "v", "--bound", "b", "--", "--emulate"]
+                )
+            except RuntimeError:
+                pass
+    finally:
+        sys.modules.pop("guestpty")
+        if saved:
+            sys.modules["guestpty"] = saved
+    ports = [x.get(o) for x in asked for o in ("--port", "--qmp-port")]
+    check(
+        len(asked) == 2 and None not in ports and len(set(ports)) == 4,
+        "a scan's boots each listen on ports of their own: %s" % asked,
+    )
+
+
 def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -889,6 +969,7 @@ def main(argv):
         make_tree(root)
         shell_functions()
         mode_and_usage()
+        boot_ports()
         verified(root)
         warned_stage(root)
         boots_together(root)

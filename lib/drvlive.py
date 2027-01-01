@@ -62,8 +62,14 @@ def cmd_boot(a):
     from guestpty import Guest
 
     a.qmp_port = a.qmp_port or free_port()
+    # Whoever connects to a gdbstub stops the guest, a program that looks for a
+    # service on a well-known port (1234 is LM Studio's too) as well as gdb.  No
+    # debugger comes to this boot, so it does not listen where one would look.
+    gdb_port = free_port()
+    while gdb_port == a.qmp_port:
+        gdb_port = free_port()
 
-    guest = Guest(a.tree, ["--qmp-port", str(a.qmp_port)] + a.options, a.timeout)
+    guest = Guest(a.tree, ["--port", str(gdb_port), "--qmp-port", str(a.qmp_port)] + a.options, a.timeout)
     rc = 1
     try:
         guest.login()
